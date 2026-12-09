@@ -1241,7 +1241,7 @@ export default function App() {
               className="inline-flex items-center gap-2.5 sm:gap-3.5 min-w-0 text-left group cursor-pointer"
             >
               <img
-                src="/assets/aistudio/MD_Portf_y_d3f33faf.png"
+                src={`${import.meta.env.BASE_URL}assets/aistudio/MD_Portf_y_d3f33faf.png`}
                 alt="MD Portföy"
                 className="h-9 sm:h-10 w-auto rounded-lg object-contain shrink-0 shadow-xs transition-transform duration-150 group-hover:scale-[1.01]"
               />
@@ -1273,7 +1273,7 @@ export default function App() {
               }`}
             >
               <img
-                src="/assets/aistudio/001_1aed7228.png"
+                src={`${import.meta.env.BASE_URL}assets/aistudio/001_1aed7228.png`}
                 alt="Piyasalar"
                 className="w-full h-full object-cover"
               />
@@ -1295,7 +1295,7 @@ export default function App() {
             >
               <span className="block w-full h-full rounded-xl overflow-hidden">
                 <img
-                  src="/assets/aistudio/002_c3be6588.png"
+                  src={`${import.meta.env.BASE_URL}assets/aistudio/002_c3be6588.png`}
                   alt="Takip Listem"
                   className="w-full h-full object-cover"
                 />
@@ -1322,7 +1322,7 @@ export default function App() {
               }`}
             >
               <img
-                src="/assets/aistudio/003_8ac3c628.png"
+                src={`${import.meta.env.BASE_URL}assets/aistudio/003_8ac3c628.png`}
                 alt="Varlıklarım"
                 className="w-full h-full object-cover"
               />
