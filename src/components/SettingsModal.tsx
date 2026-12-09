@@ -1,0 +1,1264 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  ChevronDown,
+  Download,
+  Moon,
+  Sun,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  ALL_BASE_UNIT_IDS,
+  BASE_UNITS,
+  BENCHMARK_OPTIONS,
+  BENCHMARK_STOCK_PRESETS,
+  FX_SOURCE_OPTIONS,
+  INFLATION_CURRENCIES,
+  METAL_SOURCE_OPTIONS,
+  STOCK_SOURCE_OPTIONS,
+} from '../data/assetCatalog';
+import {
+  AppSettings,
+  BaseUnitId,
+  BenchmarkType,
+  FxDataSource,
+  InflationCurrency,
+  MetalDataSource,
+  StockDataSource,
+} from '../types/portfolio';
+import { PWAInstallButton } from './PWAInstallButton';
+
+interface SettingsModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  settings: AppSettings;
+  inflationRates?: Record<InflationCurrency, Record<number, number>>;
+  inflationSource?: string;
+  initialOpenTab?: SettingsTabId | null;
+  onUpdateSettings: (next: AppSettings) => void;
+  onExportJson: () => Promise<void>;
+  onImportJson: (file: File) => Promise<{ assetsCount: number; lotsCount: number }>;
+  onClearAll: () => Promise<void>;
+}
+
+export type SettingsTabId = 'benchmark' | 'inflation' | 'sources' | 'baseUnit';
+
+type HelpTopicId =
+  | 'benchmark'
+  | 'inflation'
+  | 'sources'
+  | 'baseUnit'
+  | 'backup'
+  | 'theme'
+  | 'clear';
+
+interface HelpContent {
+  title: string;
+  paragraphs: string[];
+}
+
+const SETTING_HELP: Record<HelpTopicId, HelpContent> = {
+  benchmark: {
+    title: 'Ne Yerine Ne Alsaydım?',
+    paragraphs: [
+      'Bu ayar, portföy özetindeki "Bunun Yerine Ne Alsaydım?" karşılaştırmasında varsayılan olarak hangi alternatifin kullanılacağını belirler.',
+      'Örneğin "Altın" veya "Türk Lirası" seçerseniz uygulama şunu hesaplar: Her alımı yaptığınız tarihte o parayla elinizdeki varlık yerine tamamen bu seçeneği alsaydınız bugün kaç paranız olurdu ve şu anki portföyünüz bundan ne kadar avantajlı ya da geride?',
+      'Hisse / ETF veya Devlet Tahvili seçtiğinizde, referans bir sembol (örneğin VWCE.DE, VOO) ya da tahmini yıllık getiri oranı (%) belirleyebilirsiniz.',
+    ],
+  },
+  inflation: {
+    title: 'Enflasyon ve Gerçek Alım Gücü',
+    paragraphs: [
+      'Enflasyon açıkken uygulama, alım tarihlerinizden bugüne kadar geçen sürede paranın değer kaybını hesaplar ve bugünkü toplam paranızın gerçek alım gücünü gösterir.',
+      'Kaynaktan seçeneği: Resmi yıllık tüketici enflasyonu (TÜFE) oranları ücretsiz Dünya Bankası Açık Veri (World Bank Open Data · FP.CPI.TOTL.ZG) servisinden alınır. Euro Bölgesi (EUR), ABD (USD) ve Türkiye (TRY) için yıllık resmi veriler kullanılır.',
+      'Yıllık (%) veya Dönemsel (%) seçenekleriyle kendi tahmin ettiğiniz enflasyon oranını elle girebilirsiniz. Her alımın kendi tarihinden bugüne kadar olan süresi gün bazında hesaplanır.',
+    ],
+  },
+  sources: {
+    title: 'Piyasa Veri Kaynakları (Ücretsiz)',
+    paragraphs: [
+      'Buradaki tüm kaynaklar tamamen ücretsizdir ve hiçbir API anahtarı veya üyelik gerektirmez. "Otomatik" seçiliyken bir kaynak geçici olarak yanıt vermezse uygulama otomatik olarak diğer ücretsiz kaynağa geçer.',
+      'Kapalıçarşı & Türkiye Döviz/Altın: Döviz ve Altın/Gümüş için "Kapalıçarşı" seçtiğinizde canlı serbest piyasa döviz kurları ile Gram, Çeyrek, Yarım, Tam, Ata, 22/18/14 Ayar altın ve gümüş alış/satış fiyatları doğrudan yansır. Ayrıca TCMB, Truncgil Finans, ECB / Frankfurter, Gold-API, Currency API veya ExchangeRate-API seçebilirsiniz.',
+      'TC Borsa (BIST) & Global Hisse/ETF: "Borsa İstanbul · BIST" kaynağı THYAO, ASELS, GARAN, KCHOL, TUPRS ve BIST Altın/Gümüş BYF’leri için canlı TL borsa fiyatı sunar; TradingView Scanner, Tradegate Exchange veya Yahoo Finance da seçilebilir.',
+    ],
+  },
+  baseUnit: {
+    title: 'Varsayılan Varlık Cinsi',
+    paragraphs: [
+      'Üstteki açılır kutu (örneğin Euro (EUR)), uygulama her açıldığında portföyünüzün hangi para veya altın biriminde açılacağını belirler.',
+      'Alttaki 9 işaretli kutu (XAU, XAU-GR, XAG-GR, EUR, USD, TRY, GBP, CHF, XAG) ise ana ekranın sağ üstündeki hızlı birim değiştirme listesinde hangilerinin görüneceğini açıp kapatır.',
+      'Kullanmadığınız birimleri kapatarak ana ekrandaki listeyi sadeleştirebilirsiniz (en az 2 birim açık kalmalıdır).',
+    ],
+  },
+  backup: {
+    title: 'IndexedDB JSON Yedekleme',
+    paragraphs: [
+      'Tüm varlıklarınız, parçalı alım kayıtlarınız, piyasa fiyat önbelleği ve ayarlarınız hiçbir sunucuya gönderilmeden yalnızca kendi cihazınızda (tarayıcı IndexedDB veritabanında) saklanır.',
+      '"JSON Yedek İndir" ile tüm verilerinizi tek bir yedek dosyası olarak telefonunuza veya bilgisayarınıza kaydedebilirsiniz.',
+      'Yeni bir cihaza geçtiğinizde ya da tarayıcı verilerini temizlediğinizde "JSON Yedekten Geri Yükle" ile kaydınızı eksiksiz olarak geri getirebilirsiniz.',
+    ],
+  },
+  theme: {
+    title: 'Görünüm Teması',
+    paragraphs: [
+      'Uygulamanın arayüzünü Koyu veya Açık tema olarak değiştirebilirsiniz.',
+      'Seçiminiz cihazınıza kaydedilir ve uygulamayı bir sonraki açışınızda aynı tema ile başlar.',
+    ],
+  },
+  clear: {
+    title: 'Tüm Kayıtları Temizle',
+    paragraphs: [
+      'Bu işlem cihazınızda kayıtlı olan tüm varlıkları ve parçalı alım geçmişini kalıcı olarak siler.',
+      'Silme işlemi geri alınamaz. Temizlemeden önce verilerinizi saklamak isterseniz yukarıdaki "JSON Yedek İndir" düğmesiyle yedek almanız önerilir.',
+    ],
+  },
+};
+
+function getShortFxSourceName(id: FxDataSource | undefined): string {
+  switch (id) {
+    case 'kapalicarsi':
+      return 'Kapalıçarşı (TR)';
+    case 'tcmb':
+      return 'TCMB (TR)';
+    case 'truncgil':
+      return 'Truncgil (TR)';
+    case 'frankfurter':
+      return 'ECB / Frankfurter';
+    case 'jsdelivr':
+      return 'Currency API';
+    case 'er-api':
+      return 'ExchangeRate-API';
+    default:
+      return 'Otomatik';
+  }
+}
+
+function getShortMetalSourceName(id: MetalDataSource | undefined): string {
+  switch (id) {
+    case 'kapalicarsi':
+      return 'Kapalıçarşı (TR)';
+    case 'truncgil':
+      return 'Truncgil (TR)';
+    case 'gold-api':
+      return 'Gold-API';
+    case 'jsdelivr':
+      return 'Currency API';
+    case 'yahoo':
+      return 'Yahoo Finance';
+    default:
+      return 'Otomatik';
+  }
+}
+
+function getShortStockSourceName(id: StockDataSource | undefined): string {
+  switch (id) {
+    case 'bist':
+      return 'Borsa İstanbul (BIST)';
+    case 'tradingview':
+      return 'TradingView';
+    case 'tradegate':
+      return 'Tradegate';
+    case 'yahoo':
+      return 'Yahoo Finance';
+    default:
+      return 'Otomatik';
+  }
+}
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  isOpen,
+  onClose,
+  settings,
+  inflationRates,
+  inflationSource,
+  initialOpenTab = null,
+  onUpdateSettings,
+  onExportJson,
+  onImportJson,
+  onClearAll,
+}) => {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [openTab, setOpenTab] = useState<SettingsTabId | null>(initialOpenTab);
+  const [activeHelp, setActiveHelp] = useState<HelpTopicId | null>(null);
+  const [statusMessage, setStatusMessage] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setOpenTab(initialOpenTab ?? null);
+    }
+  }, [isOpen, initialOpenTab]);
+
+  if (!isOpen) return null;
+
+  const toggleTab = (tabId: SettingsTabId) => {
+    setOpenTab((prev) => (prev === tabId ? null : tabId));
+  };
+
+  const openHelp = (e: React.MouseEvent, topic: HelpTopicId) => {
+    e.stopPropagation();
+    setActiveHelp(topic);
+  };
+
+  const renderHelpButton = (topic: HelpTopicId, label: string) => (
+    <button
+      type="button"
+      id={`btn-help-${topic}`}
+      onClick={(e) => openHelp(e, topic)}
+      aria-label={`${label} açıklaması`}
+      title={`${label} hakkında açıklama`}
+      className="w-7 h-7 shrink-0 inline-flex items-center justify-center rounded-full border border-amber-500/35 dark:border-[#D4A853]/35 bg-amber-500/10 dark:bg-[#D4A853]/12 text-[#9E741D] dark:text-[#D4A853] hover:bg-amber-500/20 dark:hover:bg-[#D4A853]/22 transition-colors cursor-pointer"
+    >
+      <AlertCircle className="w-3.5 h-3.5" />
+    </button>
+  );
+
+  const toggleEnabledUnit = (unitId: BaseUnitId) => {
+    const exists = settings.enabledBaseUnits.includes(unitId);
+    if (exists && settings.enabledBaseUnits.length <= 2) return;
+    const nextUnits = exists
+      ? settings.enabledBaseUnits.filter((u) => u !== unitId)
+      : [...settings.enabledBaseUnits, unitId];
+
+    const nextDefault = nextUnits.includes(settings.defaultBaseUnit)
+      ? settings.defaultBaseUnit
+      : nextUnits[0];
+    const nextActive = nextUnits.includes(settings.activeBaseUnit)
+      ? settings.activeBaseUnit
+      : nextDefault;
+
+    onUpdateSettings({
+      ...settings,
+      enabledBaseUnits: nextUnits,
+      defaultBaseUnit: nextDefault,
+      activeBaseUnit: nextActive,
+    });
+  };
+
+  const handleSelectBenchmark = (benchmarkType: BenchmarkType) => {
+    onUpdateSettings({ ...settings, benchmarkType });
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setStatusMessage(null);
+    try {
+      const res = await onImportJson(file);
+      setStatusMessage({
+        type: 'success',
+        text: `Yedek geri yüklendi: ${res.assetsCount} varlık ve ${res.lotsCount} parça alım.`,
+      });
+    } catch (err) {
+      setStatusMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Yedek geri yüklenemedi.',
+      });
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleExport = async () => {
+    setStatusMessage(null);
+    try {
+      await onExportJson();
+      setStatusMessage({
+        type: 'success',
+        text: 'JSON yedek dosyası cihazınıza indirildi.',
+      });
+    } catch {
+      setStatusMessage({
+        type: 'error',
+        text: 'Yedek oluşturulurken hata oluştu.',
+      });
+    }
+  };
+
+  const selectedBenchmarkLabel =
+    BENCHMARK_OPTIONS.find((o) => o.id === settings.benchmarkType)?.label ||
+    'Altın (XAU / Gram Altın)';
+
+  const inflationModeShort =
+    settings.inflationMode === 'source'
+      ? 'Kaynaktan'
+      : settings.inflationMode === 'annual'
+        ? `Yıllık %${settings.annualInflationRate}`
+        : `Dönemsel %${settings.periodicInflationRate}`;
+
+  const sourcesSummary = `${getShortFxSourceName(settings.fxDataSource)} · ${getShortMetalSourceName(
+    settings.metalDataSource,
+  )} · ${getShortStockSourceName(settings.stockDataSource)}`;
+
+  const defaultBaseUnitMeta = BASE_UNITS[settings.defaultBaseUnit];
+  const helpItem = activeHelp ? SETTING_HELP[activeHelp] : null;
+
+  return (
+    <div
+      id="modal-settings"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-xs sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="relative w-full sm:max-w-lg max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#121824] border border-slate-200 dark:border-[#243046] shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Fixed Header */}
+        <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-slate-200/80 dark:border-[#1E293D]">
+          <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
+            Ayarlar ve Yerel Yedekleme
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Kapat"
+            className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#1C2538] cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-3">
+          {/* 1. TAB: Ne Yerine Ne Alsaydım? */}
+          <section
+            id="benchmark-settings-section"
+            className="rounded-2xl border border-slate-200/90 dark:border-[#1F2A3E] bg-slate-50/50 dark:bg-[#151C2B] overflow-hidden"
+          >
+            <div
+              id="settings-tab-benchmark"
+              role="button"
+              tabIndex={0}
+              aria-expanded={openTab === 'benchmark'}
+              onClick={() => toggleTab('benchmark')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  toggleTab('benchmark');
+                }
+              }}
+              className="w-full flex items-center justify-between gap-2.5 px-4 py-3.5 text-left hover:bg-slate-100/70 dark:hover:bg-[#1A2336] transition-colors cursor-pointer select-none"
+            >
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                  Ne Yerine Ne Alsaydım?
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-[#8494AB] mt-0.5 truncate">
+                  Varsayılan kıyaslama ölçüsü ·{' '}
+                  <span className="text-slate-700 dark:text-[#CBD5E1] font-medium">
+                    {selectedBenchmarkLabel}
+                  </span>
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {renderHelpButton('benchmark', 'Ne Yerine Ne Alsaydım?')}
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 dark:text-[#8494AB] transition-transform duration-200 ${
+                    openTab === 'benchmark' ? 'rotate-180' : ''
+                  }`}
+                />
+              </div>
+            </div>
+
+            {openTab === 'benchmark' && (
+              <div className="px-4 pb-4 pt-2 border-t border-slate-200/70 dark:border-[#1F2A3E] space-y-3 bg-white/70 dark:bg-[#121824]">
+                <div
+                  id="benchmark-selector-group"
+                  role="radiogroup"
+                  aria-label="Kıyaslama ölçüsü"
+                  className="space-y-1.5"
+                >
+                  {BENCHMARK_OPTIONS.map((opt) => {
+                    const selected = settings.benchmarkType === opt.id;
+                    return (
+                      <label
+                        key={opt.id}
+                        className={`flex items-start gap-3 px-3.5 py-2.5 rounded-xl border transition-colors cursor-pointer ${
+                          selected
+                            ? 'border-[#B88926] dark:border-[#D4A853] bg-[#B88926]/8 dark:bg-[#D4A853]/10'
+                            : 'border-slate-200/80 dark:border-[#1F2A3E] hover:bg-slate-50 dark:hover:bg-[#182133]'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="benchmarkType"
+                          value={opt.id}
+                          checked={selected}
+                          onChange={() => handleSelectBenchmark(opt.id)}
+                          className="mt-1 accent-[#B88926] dark:accent-[#D4A853]"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9]">
+                            {opt.label}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-[#8494AB]">
+                            {opt.description}
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                {/* Sub-options for Stock / ETF */}
+                {settings.benchmarkType === 'stock_etf' && (
+                  <div className="rounded-xl bg-slate-50 dark:bg-[#161E2E] border border-slate-200 dark:border-[#243046] p-3.5 space-y-3">
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-200/60 dark:bg-[#0E131D]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateSettings({ ...settings, benchmarkStockMode: 'symbol' })
+                        }
+                        className={`min-h-[34px] rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                          settings.benchmarkStockMode === 'symbol'
+                            ? 'bg-white dark:bg-[#232F46] text-slate-900 dark:text-white shadow-xs'
+                            : 'text-slate-500 dark:text-[#8494AB]'
+                        }`}
+                      >
+                        Referans Sembol
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateSettings({ ...settings, benchmarkStockMode: 'annual_rate' })
+                        }
+                        className={`min-h-[34px] rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                          settings.benchmarkStockMode === 'annual_rate'
+                            ? 'bg-white dark:bg-[#232F46] text-slate-900 dark:text-white shadow-xs'
+                            : 'text-slate-500 dark:text-[#8494AB]'
+                        }`}
+                      >
+                        Yıllık Getiri (%)
+                      </button>
+                    </div>
+
+                    {settings.benchmarkStockMode === 'symbol' ? (
+                      <div className="space-y-2">
+                        <label
+                          htmlFor="input-benchmark-stock-symbol"
+                          className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8]"
+                        >
+                          Referans Hisse / ETF Sembolü (XETRA .DE veya ABD)
+                        </label>
+                        <input
+                          id="input-benchmark-stock-symbol"
+                          type="text"
+                          value={settings.benchmarkStockSymbol}
+                          onChange={(e) =>
+                            onUpdateSettings({
+                              ...settings,
+                              benchmarkStockSymbol: e.target.value.toUpperCase(),
+                            })
+                          }
+                          placeholder="Örn: VWCE.DE, VOO, SPY"
+                          className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-white dark:bg-[#121824] border border-slate-200 dark:border-[#263248] text-sm font-num text-slate-900 dark:text-[#F1F5F9]"
+                        />
+                        <div className="flex flex-wrap gap-1.5">
+                          {BENCHMARK_STOCK_PRESETS.map((sym) => (
+                            <button
+                              key={sym}
+                              type="button"
+                              onClick={() =>
+                                onUpdateSettings({ ...settings, benchmarkStockSymbol: sym })
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-xs font-num font-medium border transition-colors cursor-pointer ${
+                                settings.benchmarkStockSymbol.toUpperCase() === sym
+                                  ? 'border-[#B88926] dark:border-[#D4A853] bg-[#B88926]/12 text-[#9E741D] dark:text-[#D4A853]'
+                                  : 'border-slate-200 dark:border-[#263248] text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-white'
+                              }`}
+                            >
+                              {sym}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <label
+                          htmlFor="input-benchmark-stock-rate"
+                          className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1"
+                        >
+                          Beklenen Yıllık Hisse/ETF Getirisi (%)
+                        </label>
+                        <input
+                          id="input-benchmark-stock-rate"
+                          type="number"
+                          step="0.5"
+                          min="-50"
+                          max="300"
+                          value={settings.benchmarkStockAnnualRate}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            if (Number.isFinite(val)) {
+                              onUpdateSettings({ ...settings, benchmarkStockAnnualRate: val });
+                            }
+                          }}
+                          className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-white dark:bg-[#121824] border border-slate-200 dark:border-[#263248] text-sm font-num text-slate-900 dark:text-[#F1F5F9]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Sub-options for Government Bond */}
+                {settings.benchmarkType === 'gov_bond' && (
+                  <div className="rounded-xl bg-slate-50 dark:bg-[#161E2E] border border-slate-200 dark:border-[#243046] p-3.5 space-y-2">
+                    <label
+                      htmlFor="input-benchmark-bond-rate"
+                      className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8]"
+                    >
+                      Devlet Tahvili Yıllık Getiri Oranı (%)
+                    </label>
+                    <input
+                      id="input-benchmark-bond-rate"
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="300"
+                      value={settings.benchmarkBondAnnualRate}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (Number.isFinite(val)) {
+                          onUpdateSettings({ ...settings, benchmarkBondAnnualRate: val });
+                        }
+                      }}
+                      className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-white dark:bg-[#121824] border border-slate-200 dark:border-[#263248] text-sm font-num text-slate-900 dark:text-[#F1F5F9]"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* 2. TAB: Enflasyon */}
+          <section className="rounded-2xl border border-slate-200/90 dark:border-[#1F2A3E] bg-slate-50/50 dark:bg-[#151C2B] overflow-hidden">
+            <div
+              id="settings-tab-inflation"
+              role="button"
+              tabIndex={0}
+              aria-expanded={openTab === 'inflation'}
+              onClick={() => toggleTab('inflation')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  toggleTab('inflation');
+                }
+              }}
+              className="w-full flex items-center justify-between gap-2.5 px-4 py-3.5 text-left hover:bg-slate-100/70 dark:hover:bg-[#1A2336] transition-colors cursor-pointer select-none"
+            >
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                  Enflasyon
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-[#8494AB] mt-0.5 truncate">
+                  {settings.showInflation ? (
+                    <>
+                      Açık ·{' '}
+                      <span className="text-slate-700 dark:text-[#CBD5E1] font-medium">
+                        {settings.inflationCurrency} · {inflationModeShort}
+                      </span>
+                    </>
+                  ) : (
+                    'Kapalı'
+                  )}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  id="toggle-inflation"
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.showInflation}
+                  aria-label="Enflasyon hesabını aç veya kapat"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const nextShow = !settings.showInflation;
+                    onUpdateSettings({
+                      ...settings,
+                      showInflation: nextShow,
+                    });
+                    if (nextShow && openTab !== 'inflation') {
+                      setOpenTab('inflation');
+                    }
+                  }}
+                  className={`relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors cursor-pointer ${
+                    settings.showInflation
+                      ? 'bg-[#B88926] dark:bg-[#D4A853]'
+                      : 'bg-slate-300 dark:bg-[#263248]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform mt-0.5 ${
+                      settings.showInflation ? 'translate-x-5.5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+                {renderHelpButton('inflation', 'Enflasyon')}
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 dark:text-[#8494AB] transition-transform duration-200 ${
+                    openTab === 'inflation' ? 'rotate-180' : ''
+                  }`}
+                />
+              </div>
+            </div>
+
+            {openTab === 'inflation' && (
+              <div className="px-4 pb-4 pt-3 border-t border-slate-200/70 dark:border-[#1F2A3E] space-y-3 bg-white/70 dark:bg-[#121824]">
+                {!settings.showInflation ? (
+                  <p className="text-xs text-slate-500 dark:text-[#8494AB]">
+                    Enflasyon ve gerçek alım gücü hesabını görmek için sağ üstteki anahtarı açın.
+                  </p>
+                ) : (
+                  <>
+                    <div>
+                      <span className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5">
+                        Enflasyon Hesaplama Kaynağı
+                      </span>
+                      <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#192132]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({ ...settings, inflationMode: 'source' })
+                          }
+                          className={`min-h-[36px] rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                            settings.inflationMode === 'source'
+                              ? 'bg-white dark:bg-[#232F46] text-slate-900 dark:text-white shadow-xs'
+                              : 'text-slate-500 dark:text-[#8494AB]'
+                          }`}
+                        >
+                          Kaynaktan
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({ ...settings, inflationMode: 'annual' })
+                          }
+                          className={`min-h-[36px] rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                            settings.inflationMode === 'annual'
+                              ? 'bg-white dark:bg-[#232F46] text-slate-900 dark:text-white shadow-xs'
+                              : 'text-slate-500 dark:text-[#8494AB]'
+                          }`}
+                        >
+                          Yıllık (%)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({ ...settings, inflationMode: 'periodic' })
+                          }
+                          className={`min-h-[36px] rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                            settings.inflationMode === 'periodic'
+                              ? 'bg-white dark:bg-[#232F46] text-slate-900 dark:text-white shadow-xs'
+                              : 'text-slate-500 dark:text-[#8494AB]'
+                          }`}
+                        >
+                          Dönemsel (%)
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5">
+                        Enflasyon Para Birimi
+                      </span>
+                      <div
+                        id="select-inflation-currency"
+                        className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#192132]"
+                      >
+                        {INFLATION_CURRENCIES.map((cur: InflationCurrency) => {
+                          const active = settings.inflationCurrency === cur;
+                          return (
+                            <button
+                              key={cur}
+                              type="button"
+                              onClick={() =>
+                                onUpdateSettings({ ...settings, inflationCurrency: cur })
+                              }
+                              className={`min-h-[34px] rounded-lg text-xs font-num font-semibold transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-white dark:bg-[#232F46] text-[#9E741D] dark:text-[#D4A853] shadow-xs'
+                                  : 'text-slate-500 dark:text-[#8494AB]'
+                              }`}
+                            >
+                              {cur}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {settings.inflationMode === 'source' ? (
+                      <div className="rounded-xl bg-slate-50 dark:bg-[#161E2E] border border-slate-200/80 dark:border-[#243046] p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="font-semibold text-slate-700 dark:text-[#E2E8F0]">
+                            {settings.inflationCurrency} Yıllık Resmi TÜFE
+                          </span>
+                          <span className="text-[#9E741D] dark:text-[#D4A853] font-medium">
+                            {inflationSource || 'Dünya Bankası TÜFE'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 font-num text-xs">
+                          {Object.entries(inflationRates?.[settings.inflationCurrency] || {})
+                            .map(([y, v]) => [Number(y), v] as [number, number])
+                            .sort((a, b) => b[0] - a[0])
+                            .slice(0, 6)
+                            .reverse()
+                            .map(([year, rate]) => (
+                              <div
+                                key={year}
+                                className="rounded-lg bg-white dark:bg-[#121824] border border-slate-200/70 dark:border-[#1F2A3E] px-2 py-1.5 text-center"
+                              >
+                                <div className="text-[10px] text-slate-400 dark:text-[#64748B]">
+                                  {year}
+                                </div>
+                                <div className="font-semibold text-slate-800 dark:text-[#E2E8F0]">
+                                  %
+                                  {rate.toLocaleString('tr-TR', {
+                                    minimumFractionDigits: 1,
+                                    maximumFractionDigits: 1,
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="input-inflation-rate"
+                          className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8]"
+                        >
+                          {settings.inflationMode === 'annual'
+                            ? `Yıllık ${settings.inflationCurrency} Enflasyon Oranı (%)`
+                            : `Dönemsel ${settings.inflationCurrency} Enflasyon Oranı (%)`}
+                        </label>
+                        <input
+                          id="input-inflation-rate"
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          max="500"
+                          value={
+                            settings.inflationMode === 'annual'
+                              ? settings.annualInflationRate
+                              : settings.periodicInflationRate
+                          }
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            if (!Number.isFinite(val)) return;
+                            if (settings.inflationMode === 'annual') {
+                              onUpdateSettings({ ...settings, annualInflationRate: val });
+                            } else {
+                              onUpdateSettings({ ...settings, periodicInflationRate: val });
+                            }
+                          }}
+                          className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-sm font-num text-slate-900 dark:text-[#F1F5F9]"
+                        />
+                        {(() => {
+                          const rate =
+                            settings.inflationMode === 'annual'
+                              ? settings.annualInflationRate
+                              : settings.periodicInflationRate;
+                          const safeR = Math.max(0, Number.isFinite(rate) ? rate : 0);
+                          const sampleReal = 4000 / (1 + safeR / 100);
+                          const sampleDrop = sampleReal - 4000;
+                          return (
+                            <p className="text-[11px] font-num text-slate-500 dark:text-[#8494AB]">
+                              Örnek (%{safeR.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}):
+                              4.000 {settings.inflationCurrency} → Gerçek değer{' '}
+                              <strong className="text-slate-700 dark:text-[#CBD5E1]">
+                                {sampleReal.toLocaleString('tr-TR', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}{' '}
+                                {settings.inflationCurrency}
+                              </strong>{' '}
+                              (
+                              {sampleDrop.toLocaleString('tr-TR', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}{' '}
+                              {settings.inflationCurrency})
+                            </p>
+                          );
+                        })()}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* 3. TAB: Piyasa Veri Kaynakları (Ücretsiz) */}
+          <section
+            id="data-source-settings-section"
+            className="rounded-2xl border border-slate-200/90 dark:border-[#1F2A3E] bg-slate-50/50 dark:bg-[#151C2B] overflow-hidden"
+          >
+            <div
+              id="settings-tab-sources"
+              role="button"
+              tabIndex={0}
+              aria-expanded={openTab === 'sources'}
+              onClick={() => toggleTab('sources')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  toggleTab('sources');
+                }
+              }}
+              className="w-full flex items-center justify-between gap-2.5 px-4 py-3.5 text-left hover:bg-slate-100/70 dark:hover:bg-[#1A2336] transition-colors cursor-pointer select-none"
+            >
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                  Piyasa Veri Kaynakları (Ücretsiz)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-[#8494AB] mt-0.5 truncate">
+                  {sourcesSummary}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {renderHelpButton('sources', 'Piyasa Veri Kaynakları')}
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 dark:text-[#8494AB] transition-transform duration-200 ${
+                    openTab === 'sources' ? 'rotate-180' : ''
+                  }`}
+                />
+              </div>
+            </div>
+
+            {openTab === 'sources' && (
+              <div className="px-4 pb-4 pt-3 border-t border-slate-200/70 dark:border-[#1F2A3E] space-y-3 bg-white/70 dark:bg-[#121824]">
+                {/* Quick Preset Bar: Türkiye Paketi (Kapalıçarşı + BIST) vs Global Otomatik */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    id="btn-preset-tr-sources"
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        fxDataSource: 'kapalicarsi',
+                        metalDataSource: 'kapalicarsi',
+                        stockDataSource: 'bist',
+                      })
+                    }
+                    className={`min-h-[38px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                      settings.fxDataSource === 'kapalicarsi' &&
+                      settings.metalDataSource === 'kapalicarsi' &&
+                      settings.stockDataSource === 'bist'
+                        ? 'border-[#B88926] dark:border-[#D4A853] bg-[#B88926]/12 dark:bg-[#D4A853]/15 text-[#9E741D] dark:text-[#D4A853]'
+                        : 'border-slate-200 dark:border-[#263248] bg-slate-50 dark:bg-[#192132] text-slate-700 dark:text-[#CBD5E1] hover:border-[#B88926]/60 dark:hover:border-[#D4A853]/60'
+                    }`}
+                  >
+                    TR Paketi: Kapalıçarşı + BIST
+                  </button>
+                  <button
+                    id="btn-preset-global-sources"
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        fxDataSource: 'auto',
+                        metalDataSource: 'auto',
+                        stockDataSource: 'auto',
+                      })
+                    }
+                    className={`min-h-[38px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                      (settings.fxDataSource || 'auto') === 'auto' &&
+                      (settings.metalDataSource || 'auto') === 'auto' &&
+                      (settings.stockDataSource || 'auto') === 'auto'
+                        ? 'border-[#B88926] dark:border-[#D4A853] bg-[#B88926]/12 dark:bg-[#D4A853]/15 text-[#9E741D] dark:text-[#D4A853]'
+                        : 'border-slate-200 dark:border-[#263248] bg-slate-50 dark:bg-[#192132] text-slate-700 dark:text-[#CBD5E1] hover:border-[#B88926]/60 dark:hover:border-[#D4A853]/60'
+                    }`}
+                  >
+                    Global Otomatik
+                  </button>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="select-fx-data-source"
+                    className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1"
+                  >
+                    Döviz Kuru Kaynağı
+                  </label>
+                  <select
+                    id="select-fx-data-source"
+                    value={settings.fxDataSource || 'auto'}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        fxDataSource: e.target.value as FxDataSource,
+                      })
+                    }
+                    className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-xs sm:text-sm font-medium text-slate-900 dark:text-[#F1F5F9]"
+                  >
+                    {FX_SOURCE_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-slate-500 dark:text-[#8494AB] mt-1">
+                    {
+                      FX_SOURCE_OPTIONS.find((o) => o.id === (settings.fxDataSource || 'auto'))
+                        ?.description
+                    }
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="select-metal-data-source"
+                    className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1"
+                  >
+                    Altın & Gümüş Kaynağı
+                  </label>
+                  <select
+                    id="select-metal-data-source"
+                    value={settings.metalDataSource || 'auto'}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        metalDataSource: e.target.value as MetalDataSource,
+                      })
+                    }
+                    className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-xs sm:text-sm font-medium text-slate-900 dark:text-[#F1F5F9]"
+                  >
+                    {METAL_SOURCE_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-slate-500 dark:text-[#8494AB] mt-1">
+                    {
+                      METAL_SOURCE_OPTIONS.find(
+                        (o) => o.id === (settings.metalDataSource || 'auto'),
+                      )?.description
+                    }
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="select-stock-data-source"
+                    className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1"
+                  >
+                    Hisse & ETF Kaynağı
+                  </label>
+                  <select
+                    id="select-stock-data-source"
+                    value={settings.stockDataSource || 'auto'}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        stockDataSource: e.target.value as StockDataSource,
+                      })
+                    }
+                    className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-xs sm:text-sm font-medium text-slate-900 dark:text-[#F1F5F9]"
+                  >
+                    {STOCK_SOURCE_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-slate-500 dark:text-[#8494AB] mt-1">
+                    {
+                      STOCK_SOURCE_OPTIONS.find(
+                        (o) => o.id === (settings.stockDataSource || 'auto'),
+                      )?.description
+                    }
+                  </p>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* 4. TAB: Varsayılan Varlık Cinsi */}
+          <section className="rounded-2xl border border-slate-200/90 dark:border-[#1F2A3E] bg-slate-50/50 dark:bg-[#151C2B] overflow-hidden">
+            <div
+              id="settings-tab-base-unit"
+              role="button"
+              tabIndex={0}
+              aria-expanded={openTab === 'baseUnit'}
+              onClick={() => toggleTab('baseUnit')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  toggleTab('baseUnit');
+                }
+              }}
+              className="w-full flex items-center justify-between gap-2.5 px-4 py-3.5 text-left hover:bg-slate-100/70 dark:hover:bg-[#1A2336] transition-colors cursor-pointer select-none"
+            >
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                  Varsayılan Varlık Cinsi
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-[#8494AB] mt-0.5 truncate">
+                  <span className="text-slate-700 dark:text-[#CBD5E1] font-medium">
+                    {defaultBaseUnitMeta.label}
+                  </span>{' '}
+                  · {settings.enabledBaseUnits.length} birim aktif
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {renderHelpButton('baseUnit', 'Varsayılan Varlık Cinsi')}
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 dark:text-[#8494AB] transition-transform duration-200 ${
+                    openTab === 'baseUnit' ? 'rotate-180' : ''
+                  }`}
+                />
+              </div>
+            </div>
+
+            {openTab === 'baseUnit' && (
+              <div className="px-4 pb-4 pt-3 border-t border-slate-200/70 dark:border-[#1F2A3E] space-y-3 bg-white/70 dark:bg-[#121824]">
+                <select
+                  id="select-default-base-unit"
+                  value={settings.defaultBaseUnit}
+                  onChange={(e) => {
+                    const nextDefault = e.target.value as BaseUnitId;
+                    const enabled = settings.enabledBaseUnits.includes(nextDefault)
+                      ? settings.enabledBaseUnits
+                      : [...settings.enabledBaseUnits, nextDefault];
+                    onUpdateSettings({
+                      ...settings,
+                      defaultBaseUnit: nextDefault,
+                      activeBaseUnit: nextDefault,
+                      enabledBaseUnits: enabled,
+                    });
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-sm font-medium text-slate-900 dark:text-[#F1F5F9]"
+                >
+                  {ALL_BASE_UNIT_IDS.map((id) => (
+                    <option key={id} value={id}>
+                      {BASE_UNITS[id].label}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {ALL_BASE_UNIT_IDS.map((unitId) => {
+                    const enabled = settings.enabledBaseUnits.includes(unitId);
+                    const meta = BASE_UNITS[unitId];
+                    return (
+                      <button
+                        key={unitId}
+                        type="button"
+                        onClick={() => toggleEnabledUnit(unitId)}
+                        className={`min-h-[46px] flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                          enabled
+                            ? 'border-[#B88926] dark:border-[#D4A853] bg-[#B88926]/10 dark:bg-[#D4A853]/12 text-[#9E741D] dark:text-[#D4A853]'
+                            : 'border-slate-200 dark:border-[#243046] text-slate-500 dark:text-[#64748B]'
+                        }`}
+                      >
+                        <div className="min-w-0 leading-tight">
+                          <div className="text-xs font-num font-semibold">{meta.code}</div>
+                          <div className="text-[10px] opacity-80 truncate">
+                            {meta.label.split(' (')[0]}
+                          </div>
+                        </div>
+                        {enabled && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+
+          <hr className="border-slate-200/80 dark:border-[#1E293D] my-1" />
+
+          {/* 5. JSON Backup & Restore */}
+          <section className="space-y-3 pt-1">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                IndexedDB JSON Yedekleme
+              </h3>
+              {renderHelpButton('backup', 'IndexedDB JSON Yedekleme')}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                id="btn-export-json"
+                type="button"
+                onClick={handleExport}
+                className="min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#B88926] dark:bg-[#D4A853] text-white dark:text-[#0B0F17] text-sm font-semibold hover:opacity-95 transition-opacity cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>JSON Yedek İndir</span>
+              </button>
+
+              <button
+                id="btn-import-json"
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#263248] bg-slate-50 dark:bg-[#192132] text-slate-800 dark:text-[#F1F5F9] text-sm font-medium hover:bg-slate-100 dark:hover:bg-[#222D42] transition-colors cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                <span>JSON Yedekten Geri Yükle</span>
+              </button>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </div>
+
+            {statusMessage && (
+              <div
+                className={`rounded-xl px-3.5 py-2.5 text-xs ${
+                  statusMessage.type === 'success'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 text-emerald-800 dark:text-emerald-300'
+                    : 'bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-300'
+                }`}
+              >
+                {statusMessage.text}
+              </div>
+            )}
+          </section>
+
+          <hr className="border-slate-200/80 dark:border-[#1E293D]" />
+
+          {/* 6. Theme Toggle */}
+          <section className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                Görünüm Teması
+              </h3>
+              {renderHelpButton('theme', 'Görünüm Teması')}
+            </div>
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#192132] shrink-0">
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ ...settings, theme: 'dark' })}
+                className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                  settings.theme === 'dark'
+                    ? 'bg-white dark:bg-[#232F46] text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-500 dark:text-[#8494AB]'
+                }`}
+              >
+                <Moon className="w-3.5 h-3.5" />
+                <span>Koyu</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ ...settings, theme: 'light' })}
+                className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                  settings.theme === 'light'
+                    ? 'bg-white dark:bg-[#232F46] text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-500 dark:text-[#8494AB]'
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5" />
+                <span>Açık</span>
+              </button>
+            </div>
+          </section>
+
+          {/* 7. PWA Install Section */}
+          <PWAInstallButton />
+
+          <hr className="border-slate-200/80 dark:border-[#1E293D]" />
+
+          {/* 8. Danger Zone */}
+          <section className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                Tüm Kayıtları Temizle
+              </h3>
+              {renderHelpButton('clear', 'Tüm Kayıtları Temizle')}
+            </div>
+            {!confirmClear ? (
+              <button
+                type="button"
+                onClick={() => setConfirmClear(true)}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-red-200 dark:border-red-900/50 text-xs font-medium text-[#DC2626] dark:text-[#EF4444] hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap cursor-pointer shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Temizle</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={async () => {
+                  await onClearAll();
+                  setConfirmClear(false);
+                  setStatusMessage({ type: 'success', text: 'Tüm kayıtlar temizlendi.' });
+                }}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#DC2626] text-white text-xs font-semibold whitespace-nowrap cursor-pointer shrink-0"
+              >
+                Silmeyi Onayla
+              </button>
+            )}
+          </section>
+        </div>
+
+        {/* Exclamation (!) Explanation Popup Modal */}
+        {helpItem && (
+          <div
+            id="modal-setting-help"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="setting-help-title"
+            className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4"
+            onClick={() => setActiveHelp(null)}
+          >
+            <div
+              className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#161F30] border border-slate-200 dark:border-[#293852] shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2.5 px-4 py-3.5 border-b border-slate-200/80 dark:border-[#24324A]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-7 h-7 shrink-0 inline-flex items-center justify-center rounded-full bg-amber-500/15 dark:bg-[#D4A853]/15 text-[#9E741D] dark:text-[#D4A853]">
+                    <AlertCircle className="w-4 h-4" />
+                  </span>
+                  <h4
+                    id="setting-help-title"
+                    className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9] truncate"
+                  >
+                    {helpItem.title}
+                  </h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveHelp(null)}
+                  aria-label="Açıklamayı kapat"
+                  className="w-8 h-8 shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#212D44] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="px-4 py-3.5 max-h-[55dvh] overflow-y-auto space-y-2.5 text-xs leading-relaxed text-slate-600 dark:text-[#CBD5E1]">
+                {helpItem.paragraphs.map((p, idx) => (
+                  <p key={idx}>{p}</p>
+                ))}
+              </div>
+
+              <div className="px-4 py-3 border-t border-slate-200/80 dark:border-[#24324A] flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setActiveHelp(null)}
+                  className="min-h-[36px] px-4 py-1.5 rounded-xl bg-[#B88926] dark:bg-[#D4A853] text-white dark:text-[#0B0F17] text-xs font-semibold hover:opacity-95 transition-opacity cursor-pointer"
+                >
+                  Anladım
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,6 @@
+{
+  "name": "Varlıklarım — Yerel Yatırım Portföy Takip",
+  "description": "Yerel öncelikli (local-first), IndexedDB tabanlı, döviz, altın, gümüş ve hisse/ETF portföy takip PWA uygulaması.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

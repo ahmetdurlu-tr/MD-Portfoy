@@ -1,0 +1,2292 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  Pencil,
+  Plus,
+  RefreshCw,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
+import { AddInvestmentModal } from './components/AddInvestmentModal';
+import { AssetListRow } from './components/AssetListRow';
+import { BaseUnitSelector } from './components/BaseUnitSelector';
+import { HalfDonutChart } from './components/HalfDonutChart';
+import { LotDetailModal } from './components/LotDetailModal';
+import { MarketPricesView } from './components/MarketPricesView';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { SettingsModal, SettingsTabId } from './components/SettingsModal';
+import { VersionFooterButton } from './components/VersionFooterButton';
+import {
+  ASSET_CATALOG,
+  BASE_UNITS,
+  BENCHMARK_OPTIONS,
+  DEFAULT_SETTINGS,
+  SLICE_PALETTE,
+  TROY_OZ_TO_GRAM,
+  getBenchmarkDiffLabel,
+  getBenchmarkShortName,
+} from './data/assetCatalog';
+import {
+  clearAllPortfolioData,
+  deleteAssetWithLots,
+  deleteLot,
+  exportPortfolioBackup,
+  getAllAssets,
+  getAllLots,
+  getAppSettings,
+  importPortfolioBackup,
+  putAsset,
+  putLot,
+  saveAppSettings,
+} from './db/indexedDb';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import {
+  FALLBACK_ANNUAL_CPI,
+  FALLBACK_RATES_USD,
+  fetchStockLiveQuotesBatch,
+  getHistoricalMetalReferenceUsd,
+  getTodayISO,
+  isPollutedHistoricalMetalRate,
+  isPollutedMetalLotPurchasePrice,
+  loadCachedMarketSnapshot,
+  refreshLiveMarketData,
+  syncBenchmarkStockHistory,
+  syncHistoricalMetalBenchmarks,
+} from './services/marketData';
+import { calculatePortfolioMetrics, isMetalBaseUnit } from './services/valuation';
+import {
+  AppSettings,
+  AssetCategory,
+  BaseUnitId,
+  BenchmarkType,
+  CatalogAsset,
+  LotRecord,
+  MarketRatesSnapshot,
+  PortfolioAssetRecord,
+} from './types/portfolio';
+import {
+  formatBaseAmount,
+  formatCurrencyAmount,
+  formatDateTR,
+  formatDateTimeTR,
+  formatSignedBaseAmount,
+  formatSignedCurrencyAmount,
+  formatSignedPercent,
+  getPerformanceCardTint,
+} from './utils/formatters';
+
+function generateId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID()}`;
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+const INITIAL_MARKET: MarketRatesSnapshot = {
+  rates: { ...FALLBACK_RATES_USD },
+  changes24h: {},
+  stockQuotes: {},
+  benchmarkHistory: {},
+  inflationRates: FALLBACK_ANNUAL_CPI,
+  inflationSource: 'Dünya Bankası TÜFE',
+  effectiveDate: getTodayISO(),
+  source: 'Yükleniyor…',
+  fetchedAt: new Date().toISOString(),
+  isCachedFallback: true,
+};
+
+export default function App() {
+  const [assets, setAssets] = useState<PortfolioAssetRecord[]>([]);
+  const [lots, setLots] = useState<LotRecord[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [market, setMarket] = useState<MarketRatesSnapshot>(INITIAL_MARKET);
+
+  const [dbReady, setDbReady] = useState(false);
+  const [refreshingMarket, setRefreshingMarket] = useState(false);
+  const [refreshLedCount, setRefreshLedCount] = useState(0);
+  const [statusFeedback, setStatusFeedback] = useState<'success' | 'error' | null>(null);
+  const [statusBlinking, setStatusBlinking] = useState(false);
+  const [statusBlinkKey, setStatusBlinkKey] = useState(0);
+  const [showSourceSwitchPrompt, setShowSourceSwitchPrompt] = useState(false);
+  const blinkTimerRef = useRef<number | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+  const [hoveredAssetId, setHoveredAssetId] = useState<string | null>(null);
+  const [summaryDetailsOpen, setSummaryDetailsOpen] = useState(false);
+  const [activeView, setActiveView] = useState<'markets' | 'watchlist' | 'portfolio'>(() => {
+    try {
+      const saved = window.localStorage.getItem('md_portfoy_active_view');
+      if (saved === 'markets' || saved === 'watchlist' || saved === 'portfolio') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'markets';
+  });
+  const [marketCategoryTab, setMarketCategoryTab] = useState<AssetCategory>(() => {
+    try {
+      const saved = window.localStorage.getItem('md_portfoy_market_tab');
+      if (saved === 'metal' || saved === 'currency' || saved === 'stock') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'metal';
+  });
+  const [watchlistCategoryTab, setWatchlistCategoryTab] = useState<AssetCategory>(() => {
+    try {
+      const saved = window.localStorage.getItem('md_portfoy_watchlist_tab');
+      if (saved === 'metal' || saved === 'currency' || saved === 'stock') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'metal';
+  });
+  const [loadingMarketStocks, setLoadingMarketStocks] = useState(false);
+  const inFlightStockSymbolsRef = useRef<Set<string>>(new Set());
+  const isBrowserOnline = useOnlineStatus();
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('md_portfoy_active_view', activeView);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeView]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('md_portfoy_market_tab', marketCategoryTab);
+    } catch {
+      // ignore storage errors
+    }
+  }, [marketCategoryTab]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('md_portfoy_watchlist_tab', watchlistCategoryTab);
+    } catch {
+      // ignore storage errors
+    }
+  }, [watchlistCategoryTab]);
+
+  useEffect(() => {
+    return () => {
+      if (blinkTimerRef.current !== null) {
+        window.clearTimeout(blinkTimerRef.current);
+      }
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Modal states
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [preselectedAsset, setPreselectedAsset] = useState<PortfolioAssetRecord | null>(null);
+  const [editingLotTarget, setEditingLotTarget] = useState<{
+    asset: PortfolioAssetRecord;
+    lot: LotRecord;
+  } | null>(null);
+  const [selectedDetailAssetId, setSelectedDetailAssetId] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId | null>(null);
+
+  const openSettingsModal = useCallback((tab: SettingsTabId | null = null) => {
+    setSettingsInitialTab(tab);
+    setSettingsOpen(true);
+  }, []);
+
+  // Subtle toast notification
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  }, []);
+
+  // Sync dark/light class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (settings.theme === 'dark') {
+      root.classList.add('dark');
+      document
+        .querySelector('meta[name="theme-color"]')
+        ?.setAttribute('content', '#0B0F17');
+    } else {
+      root.classList.remove('dark');
+      document
+        .querySelector('meta[name="theme-color"]')
+        ?.setAttribute('content', '#F4F6FA');
+    }
+  }, [settings.theme]);
+
+  // Initial local-first hydration from IndexedDB (instant, silent background rate sync)
+  useEffect(() => {
+    let active = true;
+
+    async function hydrate() {
+      try {
+        const [storedAssets, storedLots, storedSettings, cachedMarket] = await Promise.all([
+          getAllAssets(),
+          getAllLots(),
+          getAppSettings(),
+          loadCachedMarketSnapshot(),
+        ]);
+
+        if (!active) return;
+
+        const hydratedSettings: AppSettings = {
+          ...storedSettings,
+          activeBaseUnit: storedSettings.defaultBaseUnit || DEFAULT_SETTINGS.defaultBaseUnit,
+        };
+
+        setAssets(storedAssets);
+        setLots(storedLots);
+        setSettings(hydratedSettings);
+        setMarket(cachedMarket);
+        setDbReady(true);
+
+        // Silent background market & CPI refresh (no spinner, no toast, no page reload)
+        const extraSymbols =
+          hydratedSettings.benchmarkType === 'stock_etf' &&
+          hydratedSettings.benchmarkStockMode === 'symbol' &&
+          hydratedSettings.benchmarkStockSymbol
+            ? [hydratedSettings.benchmarkStockSymbol]
+            : [];
+
+        let liveMarket = await refreshLiveMarketData(storedAssets, extraSymbols, {
+          fxSource: hydratedSettings.fxDataSource,
+          metalSource: hydratedSettings.metalDataSource,
+          stockSource: hydratedSettings.stockDataSource,
+        });
+        if (
+          hydratedSettings.benchmarkType === 'stock_etf' &&
+          hydratedSettings.benchmarkStockMode === 'symbol' &&
+          hydratedSettings.benchmarkStockSymbol &&
+          storedLots.length > 0
+        ) {
+          liveMarket = await syncBenchmarkStockHistory(
+            hydratedSettings.benchmarkStockSymbol,
+            storedLots.map((l) => l.purchaseDate),
+            liveMarket
+          );
+        }
+
+        if (active) {
+          setMarket(liveMarket);
+        }
+      } catch {
+        if (active) {
+          setDbReady(true);
+        }
+      }
+    }
+
+    hydrate();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Silent background rate refresh every 5 minutes & when returning to tab (zero page reload / zero toast)
+  useEffect(() => {
+    if (!dbReady) return;
+    let active = true;
+    let inFlight = false;
+
+    const silentSync = async () => {
+      if (inFlight || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+      inFlight = true;
+      try {
+        const extraSymbols =
+          settings.benchmarkType === 'stock_etf' &&
+          settings.benchmarkStockMode === 'symbol' &&
+          settings.benchmarkStockSymbol
+            ? [settings.benchmarkStockSymbol]
+            : [];
+        let updated = await refreshLiveMarketData(assets, extraSymbols, {
+          fxSource: settings.fxDataSource,
+          metalSource: settings.metalDataSource,
+          stockSource: settings.stockDataSource,
+        });
+        if (extraSymbols.length > 0 && lots.length > 0) {
+          updated = await syncBenchmarkStockHistory(
+            extraSymbols[0],
+            lots.map((l) => l.purchaseDate),
+            updated
+          );
+        }
+        if (active) {
+          if (!updated.isCachedFallback) {
+            setMarket(updated);
+            setShowSourceSwitchPrompt(false);
+            setStatusFeedback((prev) => (prev === 'error' ? null : prev));
+          } else {
+            setMarket((prev) => (prev.isCachedFallback ? prev : { ...prev, isCachedFallback: true }));
+          }
+        }
+      } catch {
+        if (active) {
+          setMarket((prev) => (prev.isCachedFallback ? prev : { ...prev, isCachedFallback: true }));
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void silentSync();
+      }
+    }, 5 * 60 * 1000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        const lastFetchedMs = Date.parse(market.fetchedAt || '');
+        if (!Number.isFinite(lastFetchedMs) || Date.now() - lastFetchedMs > 2 * 60 * 1000) {
+          void silentSync();
+        }
+      }
+    };
+
+    const handleOnline = () => {
+      void silentSync();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleOnline);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    dbReady,
+    assets,
+    lots.length,
+    settings.benchmarkType,
+    settings.benchmarkStockMode,
+    settings.benchmarkStockSymbol,
+    market.fetchedAt,
+  ]);
+
+  // Automatically sync benchmark stock historical prices when user switches to stock/ETF benchmark or adds lots
+  useEffect(() => {
+    if (
+      !dbReady ||
+      settings.benchmarkType !== 'stock_etf' ||
+      settings.benchmarkStockMode !== 'symbol' ||
+      !settings.benchmarkStockSymbol.trim() ||
+      lots.length === 0
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const sym = settings.benchmarkStockSymbol.trim().toUpperCase();
+    const dates = lots.map((l) => l.purchaseDate);
+
+    syncBenchmarkStockHistory(sym, dates, market)
+      .then((updated) => {
+        if (!cancelled && updated !== market) {
+          setMarket(updated);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    dbReady,
+    settings.benchmarkType,
+    settings.benchmarkStockMode,
+    settings.benchmarkStockSymbol,
+    lots.length,
+  ]);
+
+  // Silently sync live historical Gold/Silver spot prices when gold/silver benchmark or metal base unit is active,
+  // and auto-repair any older lots whose purchaseRatesSnapshot.XAU/XAG was polluted with today's rate
+  useEffect(() => {
+    if (!dbReady || lots.length === 0) return;
+
+    const needsGold =
+      settings.benchmarkType === 'gold' ||
+      settings.activeBaseUnit === 'XAU' ||
+      settings.activeBaseUnit === 'XAU-GR';
+    const needsSilver =
+      settings.benchmarkType === 'silver' ||
+      settings.activeBaseUnit === 'XAG' ||
+      settings.activeBaseUnit === 'XAG-GR';
+
+    let cancelled = false;
+    const dates = lots.map((l) => l.purchaseDate);
+    const todayIso = getTodayISO();
+
+    (async () => {
+      let nextMarket = market;
+      if (needsGold) {
+        nextMarket = await syncHistoricalMetalBenchmarks('XAU', dates, nextMarket);
+      }
+      if (needsSilver) {
+        nextMarket = await syncHistoricalMetalBenchmarks('XAG', dates, nextMarket);
+      }
+
+      if (!cancelled && nextMarket !== market) {
+        setMarket(nextMarket);
+      }
+
+      // Silently repair any existing lots in IndexedDB with polluted historical XAU/XAG snapshots
+      // AND metal lots whose auto-fetched purchasePrice was poisoned by the old pre-2024 today-spot fallback
+      const assetById = new Map(assets.map((a) => [a.id, a]));
+      const repairedLots: LotRecord[] = [];
+      for (const lot of lots) {
+        if (!lot.purchaseDate || lot.purchaseDate >= todayIso) continue;
+        const snap = { ...(lot.purchaseRatesSnapshot || {}) };
+        let nextPurchasePrice = lot.purchasePrice;
+        let dirty = false;
+
+        for (const metal of ['XAU', 'XAG'] as const) {
+          if (
+            isPollutedHistoricalMetalRate(
+              metal,
+              snap[metal],
+              nextMarket.rates[metal],
+              lot.purchaseDate,
+              todayIso
+            )
+          ) {
+            const liveHist = nextMarket.benchmarkHistory?.[`${metal}:${lot.purchaseDate}`];
+            const refUsd =
+              liveHist && liveHist.price > 0
+                ? liveHist.price
+                : getHistoricalMetalReferenceUsd(metal, lot.purchaseDate);
+            if (refUsd && refUsd > 0) {
+              snap[metal] = 1 / refUsd;
+              dirty = true;
+            }
+          }
+        }
+
+        const lotAsset = assetById.get(lot.assetId);
+        if (lotAsset && lotAsset.category === 'metal') {
+          const metalKey: 'XAU' | 'XAG' = lotAsset.metalType === 'XAG' ? 'XAG' : 'XAU';
+          const pureGrams = lotAsset.pureGramsPerUnit ?? 1;
+          if (
+            isPollutedMetalLotPurchasePrice({
+              metal: metalKey,
+              purchasePrice: lot.purchasePrice,
+              purchaseCurrency: lot.purchaseCurrency,
+              pureGramsPerUnit: pureGrams,
+              purchaseDate: lot.purchaseDate,
+              todayIso,
+              buyRates: snap,
+              currentRates: nextMarket.rates,
+            })
+          ) {
+            const liveHist = nextMarket.benchmarkHistory?.[`${metalKey}:${lot.purchaseDate}`];
+            const histUsdPerOz =
+              liveHist && liveHist.price > 0
+                ? liveHist.price
+                : getHistoricalMetalReferenceUsd(metalKey, lot.purchaseDate);
+            if (histUsdPerOz && histUsdPerOz > 0) {
+              const cur = (lot.purchaseCurrency || 'USD').toUpperCase();
+              const buyCurPerUsd =
+                snap[cur] || nextMarket.rates[cur] || FALLBACK_RATES_USD[cur] || 1;
+              const unitUsd = (histUsdPerOz / TROY_OZ_TO_GRAM) * pureGrams;
+              const repairedUnit = unitUsd * buyCurPerUsd;
+              if (Number.isFinite(repairedUnit) && repairedUnit > 0) {
+                nextPurchasePrice = Number(repairedUnit.toFixed(repairedUnit < 1 ? 4 : 2));
+                snap[metalKey] = 1 / histUsdPerOz;
+                dirty = true;
+              }
+            }
+          }
+        }
+
+        if (dirty) {
+          const updatedLot: LotRecord = {
+            ...lot,
+            purchasePrice: nextPurchasePrice,
+            purchaseRatesSnapshot: snap,
+          };
+          repairedLots.push(updatedLot);
+        }
+      }
+
+      if (!cancelled && repairedLots.length > 0) {
+        await Promise.all(repairedLots.map((l) => putLot(l).catch(() => {})));
+        if (!cancelled) {
+          const repairedMap = new Map(repairedLots.map((l) => [l.id, l]));
+          setLots((prev) => prev.map((l) => repairedMap.get(l.id) || l));
+        }
+      }
+    })().catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    dbReady,
+    settings.benchmarkType,
+    isMetalBaseUnit(settings.activeBaseUnit),
+    lots.length,
+    assets.length,
+    market.isCachedFallback,
+  ]);
+
+  const triggerStatusFeedback = useCallback((succeeded: boolean, browserOnlineNow: boolean) => {
+    if (blinkTimerRef.current !== null) {
+      window.clearTimeout(blinkTimerRef.current);
+      blinkTimerRef.current = null;
+    }
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+
+    setStatusFeedback(succeeded ? 'success' : 'error');
+    setStatusBlinking(true);
+    setStatusBlinkKey((k) => k + 1);
+
+    blinkTimerRef.current = window.setTimeout(() => {
+      setStatusBlinking(false);
+      blinkTimerRef.current = null;
+    }, 1150);
+
+    if (succeeded) {
+      setShowSourceSwitchPrompt(false);
+      feedbackTimerRef.current = window.setTimeout(() => {
+        setStatusFeedback(null);
+        feedbackTimerRef.current = null;
+      }, 5000);
+    } else {
+      setShowSourceSwitchPrompt(browserOnlineNow);
+    }
+  }, []);
+
+  const handleManualRefresh = useCallback(async () => {
+    if (refreshingMarket) return;
+    setRefreshingMarket(true);
+    setStatusFeedback(null);
+    setStatusBlinking(false);
+    if (blinkTimerRef.current !== null) {
+      window.clearTimeout(blinkTimerRef.current);
+      blinkTimerRef.current = null;
+    }
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+
+    // Light all 4 elongated LEDs bright orange immediately
+    setRefreshLedCount(4);
+
+    const waitMs = (ms: number) =>
+      new Promise<void>((resolve) => {
+        window.setTimeout(resolve, ms);
+      });
+
+    // Step LEDs down sequentially at medium speed (4 -> 3 -> 2 -> 1)
+    const ledCountdownPromise = (async () => {
+      await waitMs(300);
+      setRefreshLedCount(3);
+      await waitMs(300);
+      setRefreshLedCount(2);
+      await waitMs(300);
+      setRefreshLedCount(1);
+    })();
+
+    const fetchPromise = (async (): Promise<{
+      snapshot: MarketRatesSnapshot | null;
+      failed: boolean;
+    }> => {
+      try {
+        const watchedStockSymbols = (settings.watchedAssetIds || [])
+          .map((id) => {
+            const found =
+              ASSET_CATALOG.find((a) => a.id === id) ||
+              (settings.customWatchedStocks || []).find((a) => a.id === id);
+            return found?.category === 'stock'
+              ? (found.yahooSymbol || found.symbol).toUpperCase()
+              : null;
+          })
+          .filter((s): s is string => Boolean(s));
+
+        const catalogStockSymbols =
+          activeView === 'markets' && marketCategoryTab === 'stock'
+            ? [
+                ...ASSET_CATALOG.filter((a) => a.category === 'stock').map((a) =>
+                  (a.yahooSymbol || a.symbol).toUpperCase()
+                ),
+                ...(settings.customWatchedStocks || []).map((a) =>
+                  (a.yahooSymbol || a.symbol).toUpperCase()
+                ),
+              ]
+            : [];
+
+        const benchmarkSymbols =
+          settings.benchmarkType === 'stock_etf' &&
+          settings.benchmarkStockMode === 'symbol' &&
+          settings.benchmarkStockSymbol
+            ? [settings.benchmarkStockSymbol]
+            : [];
+
+        const extraSymbols = Array.from(
+          new Set([...benchmarkSymbols, ...watchedStockSymbols, ...catalogStockSymbols])
+        );
+
+        let updated = await refreshLiveMarketData(assets, extraSymbols, {
+          fxSource: settings.fxDataSource,
+          metalSource: settings.metalDataSource,
+          stockSource: settings.stockDataSource,
+        });
+        if (benchmarkSymbols.length > 0 && lots.length > 0) {
+          updated = await syncBenchmarkStockHistory(
+            benchmarkSymbols[0],
+            lots.map((l) => l.purchaseDate),
+            updated
+          );
+        }
+        return { snapshot: updated, failed: false };
+      } catch {
+        return { snapshot: null, failed: true };
+      }
+    })();
+
+    try {
+      const [, fetchResult] = await Promise.all([ledCountdownPromise, fetchPromise]);
+      await waitMs(260);
+      setRefreshLedCount(0);
+
+      if (fetchResult.snapshot) {
+        setMarket(fetchResult.snapshot);
+      }
+
+      const browserOnlineNow = typeof navigator === 'undefined' ? true : navigator.onLine;
+      const succeeded =
+        browserOnlineNow &&
+        !fetchResult.failed &&
+        Boolean(fetchResult.snapshot && !fetchResult.snapshot.isCachedFallback);
+
+      triggerStatusFeedback(succeeded, browserOnlineNow);
+    } finally {
+      setRefreshLedCount(0);
+      setRefreshingMarket(false);
+    }
+  }, [activeView, assets, lots, marketCategoryTab, refreshingMarket, settings, triggerStatusFeedback]);
+
+  const handleRequestStockQuotes = useCallback(
+    async (symbols: string[]) => {
+      const toFetch = Array.from(
+        new Set(symbols.map((s) => s.trim().toUpperCase()).filter(Boolean))
+      ).filter((sym) => !inFlightStockSymbolsRef.current.has(sym));
+
+      if (toFetch.length === 0) return;
+      toFetch.forEach((sym) => inFlightStockSymbolsRef.current.add(sym));
+      setLoadingMarketStocks(true);
+
+      try {
+        const updates = await fetchStockLiveQuotesBatch(
+          toFetch,
+          settings.stockDataSource || 'auto'
+        );
+        if (Object.keys(updates).length > 0) {
+          setMarket((prev) => ({
+            ...prev,
+            stockQuotes: {
+              ...prev.stockQuotes,
+              ...updates,
+            },
+          }));
+        }
+      } finally {
+        toFetch.forEach((sym) => inFlightStockSymbolsRef.current.delete(sym));
+        if (inFlightStockSymbolsRef.current.size === 0) {
+          setLoadingMarketStocks(false);
+        }
+      }
+    },
+    [settings.stockDataSource]
+  );
+
+  const handleToggleWatch = useCallback(
+    async (asset: CatalogAsset) => {
+      const currentWatched = settings.watchedAssetIds || [];
+      const exists = currentWatched.includes(asset.id);
+      const nextWatched = exists
+        ? currentWatched.filter((id) => id !== asset.id)
+        : [...currentWatched, asset.id];
+
+      const next: AppSettings = {
+        ...settings,
+        watchedAssetIds: nextWatched,
+      };
+      setSettings(next);
+      await saveAppSettings(next);
+      showToast(
+        exists
+          ? `${asset.name} takip listesinden çıkarıldı.`
+          : `${asset.name} takip listesine eklendi.`
+      );
+    },
+    [settings, showToast]
+  );
+
+  const handleUnwatch = useCallback(
+    async (assetId: string) => {
+      const currentWatched = settings.watchedAssetIds || [];
+      if (!currentWatched.includes(assetId)) return;
+      const next: AppSettings = {
+        ...settings,
+        watchedAssetIds: currentWatched.filter((id) => id !== assetId),
+      };
+      setSettings(next);
+      await saveAppSettings(next);
+    },
+    [settings]
+  );
+
+  const handleAddCustomStockAndWatch = useCallback(
+    async (rawSymbol: string) => {
+      const cleanSym = rawSymbol.trim().toUpperCase();
+      if (!cleanSym) return;
+      const isBist = cleanSym.endsWith('.IS');
+      const isXetra = cleanSym.endsWith('.DE') || cleanSym.endsWith('.F');
+      const customAsset: CatalogAsset = {
+        id: `stock-${cleanSym}`,
+        symbol: cleanSym,
+        name: cleanSym,
+        shortName: cleanSym,
+        category: 'stock',
+        unitLabel: 'adet',
+        nativeCurrency: isBist ? 'TRY' : isXetra ? 'EUR' : 'USD',
+        exchange: isBist ? 'BIST' : isXetra ? 'XETRA' : 'ABD / Global',
+        yahooSymbol: cleanSym,
+      };
+
+      const existingCustom = settings.customWatchedStocks || [];
+      const nextCustom = existingCustom.some((c) => c.id === customAsset.id)
+        ? existingCustom
+        : [...existingCustom, customAsset];
+      const currentWatched = settings.watchedAssetIds || [];
+      const nextWatched = currentWatched.includes(customAsset.id)
+        ? currentWatched
+        : [...currentWatched, customAsset.id];
+
+      const next: AppSettings = {
+        ...settings,
+        customWatchedStocks: nextCustom,
+        watchedAssetIds: nextWatched,
+      };
+      setSettings(next);
+      await saveAppSettings(next);
+      showToast(`${cleanSym} eklendi ve takip listesine alındı.`);
+      void handleRequestStockQuotes([cleanSym]);
+    },
+    [handleRequestStockQuotes, settings, showToast]
+  );
+
+  const handleUpdateSettings = useCallback(
+    async (next: AppSettings) => {
+      const stockSourceChanged =
+        (next.stockDataSource || 'auto') !== (settings.stockDataSource || 'auto');
+      const sourceChanged =
+        (next.fxDataSource || 'auto') !== (settings.fxDataSource || 'auto') ||
+        (next.metalDataSource || 'auto') !== (settings.metalDataSource || 'auto') ||
+        stockSourceChanged;
+
+      setSettings(next);
+      await saveAppSettings(next);
+
+      if (sourceChanged) {
+        const benchmarkSymbols =
+          next.benchmarkType === 'stock_etf' &&
+          next.benchmarkStockMode === 'symbol' &&
+          next.benchmarkStockSymbol
+            ? [next.benchmarkStockSymbol]
+            : [];
+        const catalogStocks = stockSourceChanged
+          ? [
+              ...ASSET_CATALOG.filter((a) => a.category === 'stock').map((a) =>
+                (a.yahooSymbol || a.symbol).toUpperCase()
+              ),
+              ...(next.customWatchedStocks || []).map((a) =>
+                (a.yahooSymbol || a.symbol).toUpperCase()
+              ),
+            ]
+          : [];
+        const extraSymbols = Array.from(new Set([...benchmarkSymbols, ...catalogStocks]));
+
+        refreshLiveMarketData(assets, extraSymbols, {
+          fxSource: next.fxDataSource,
+          metalSource: next.metalDataSource,
+          stockSource: next.stockDataSource,
+        })
+          .then((updated) => {
+            const onlineNow = typeof navigator === 'undefined' ? true : navigator.onLine;
+            if (!updated.isCachedFallback) {
+              setMarket(updated);
+              triggerStatusFeedback(true, onlineNow);
+            } else {
+              triggerStatusFeedback(false, onlineNow);
+            }
+          })
+          .catch(() => {
+            const onlineNow = typeof navigator === 'undefined' ? true : navigator.onLine;
+            triggerStatusFeedback(false, onlineNow);
+          });
+      }
+    },
+    [
+      assets,
+      settings.fxDataSource,
+      settings.metalDataSource,
+      settings.stockDataSource,
+      triggerStatusFeedback,
+    ]
+  );
+
+  const handleSelectBaseUnit = useCallback(
+    async (unit: BaseUnitId) => {
+      const next: AppSettings = { ...settings, activeBaseUnit: unit };
+      setSettings(next);
+      await saveAppSettings(next);
+    },
+    [settings]
+  );
+
+  const handleSetDefaultBaseUnit = useCallback(
+    async (unit: BaseUnitId) => {
+      const next: AppSettings = {
+        ...settings,
+        defaultBaseUnit: unit,
+        activeBaseUnit: unit,
+      };
+      setSettings(next);
+      await saveAppSettings(next);
+      showToast(`Varsayılan varlık cinsi ${unit} olarak ayarlandı.`);
+    },
+    [settings, showToast]
+  );
+
+  const handleQuickBenchmarkChange = useCallback(
+    async (benchmarkType: BenchmarkType) => {
+      const next: AppSettings = { ...settings, benchmarkType };
+      setSettings(next);
+      await saveAppSettings(next);
+    },
+    [settings]
+  );
+
+  // Add or edit lot (persisted atomically in IndexedDB)
+  const handleSaveLot = useCallback(
+    async (payload: {
+      catalogAsset: CatalogAsset;
+      existingAssetId?: string;
+      editingLotId?: string;
+      quantity: number;
+      purchaseDate: string;
+      purchasePrice: number;
+      purchaseCurrency: string;
+      commission: number;
+      purchaseRatesSnapshot: Record<string, number>;
+      note?: string;
+      manualPriceNative?: number | null;
+    }) => {
+      const now = new Date().toISOString();
+
+      let targetAsset =
+        (payload.existingAssetId && assets.find((a) => a.id === payload.existingAssetId)) ||
+        assets.find(
+          (a) =>
+            a.catalogId === payload.catalogAsset.id ||
+            (a.symbol.toUpperCase() === payload.catalogAsset.symbol.toUpperCase() &&
+              a.category === payload.catalogAsset.category)
+        );
+
+      let nextAssets = assets;
+      let isNewAsset = false;
+
+      if (!targetAsset) {
+        const usedColors = new Set(assets.map((a) => a.color));
+        const nextColor =
+          SLICE_PALETTE.find((c) => !usedColors.has(c)) ||
+          SLICE_PALETTE[assets.length % SLICE_PALETTE.length];
+
+        targetAsset = {
+          id: generateId('asset'),
+          catalogId: payload.catalogAsset.id,
+          symbol: payload.catalogAsset.symbol,
+          name: payload.catalogAsset.name,
+          category: payload.catalogAsset.category,
+          unitLabel: payload.catalogAsset.unitLabel,
+          nativeCurrency: payload.catalogAsset.nativeCurrency,
+          color: nextColor,
+          pureGramsPerUnit: payload.catalogAsset.pureGramsPerUnit,
+          metalType: payload.catalogAsset.metalType,
+          yahooSymbol: payload.catalogAsset.yahooSymbol,
+          ...(payload.manualPriceNative !== undefined
+            ? { manualPriceNative: payload.manualPriceNative }
+            : {}),
+          createdAt: now,
+          updatedAt: now,
+        };
+        await putAsset(targetAsset);
+        nextAssets = [...assets, targetAsset];
+        setAssets(nextAssets);
+        isNewAsset = true;
+      } else if (payload.manualPriceNative !== undefined) {
+        const updatedAsset: PortfolioAssetRecord = {
+          ...targetAsset,
+          manualPriceNative: payload.manualPriceNative,
+          updatedAt: now,
+        };
+        await putAsset(updatedAsset);
+        targetAsset = updatedAsset;
+        nextAssets = assets.map((a) => (a.id === updatedAsset.id ? updatedAsset : a));
+        setAssets(nextAssets);
+      }
+
+      const existingLotObj = payload.editingLotId
+        ? lots.find((l) => l.id === payload.editingLotId)
+        : undefined;
+
+      const lotRecord: LotRecord = {
+        id: existingLotObj ? existingLotObj.id : generateId('lot'),
+        assetId: targetAsset.id,
+        quantity: payload.quantity,
+        purchaseDate: payload.purchaseDate,
+        purchasePrice: payload.purchasePrice,
+        purchaseCurrency: payload.purchaseCurrency,
+        commission: payload.commission,
+        purchaseRatesSnapshot: payload.purchaseRatesSnapshot,
+        note: payload.note,
+        createdAt: existingLotObj ? existingLotObj.createdAt : now,
+        updatedAt: now,
+      };
+
+      await putLot(lotRecord);
+
+      setLots((prev) =>
+        existingLotObj
+          ? prev.map((l) => (l.id === lotRecord.id ? lotRecord : l))
+          : [...prev, lotRecord]
+      );
+
+      showToast(
+        existingLotObj
+          ? `${targetAsset.name} alım kaydı güncellendi.`
+          : `${targetAsset.name} parçalı alım eklendi.`
+      );
+
+      if (isNewAsset && targetAsset.category === 'stock') {
+        refreshLiveMarketData(nextAssets, [], {
+          fxSource: settings.fxDataSource,
+          metalSource: settings.metalDataSource,
+          stockSource: settings.stockDataSource,
+        })
+          .then(setMarket)
+          .catch(() => {});
+      }
+    },
+    [
+      assets,
+      lots,
+      settings.fxDataSource,
+      settings.metalDataSource,
+      settings.stockDataSource,
+      showToast,
+    ]
+  );
+
+  const handleRemoveAsset = useCallback(
+    async (assetId: string) => {
+      const target = assets.find((a) => a.id === assetId);
+      await deleteAssetWithLots(assetId);
+      setAssets((prev) => prev.filter((a) => a.id !== assetId));
+      setLots((prev) => prev.filter((l) => l.assetId !== assetId));
+      if (selectedDetailAssetId === assetId) {
+        setSelectedDetailAssetId(null);
+      }
+      if (target) {
+        showToast(`${target.name} portföyden kaldırıldı.`);
+      }
+    },
+    [assets, selectedDetailAssetId, showToast]
+  );
+
+  const handleDeleteLot = useCallback(
+    async (lotId: string, assetId: string) => {
+      await deleteLot(lotId);
+      const remainingForAsset = lots.filter((l) => l.assetId === assetId && l.id !== lotId);
+
+      if (remainingForAsset.length === 0) {
+        await deleteAssetWithLots(assetId);
+        setAssets((prev) => prev.filter((a) => a.id !== assetId));
+        setLots((prev) => prev.filter((l) => l.id !== lotId));
+        setSelectedDetailAssetId(null);
+        showToast('Son alım kaydı silindiği için varlık listeden kaldırıldı.');
+      } else {
+        setLots((prev) => prev.filter((l) => l.id !== lotId));
+        showToast('Parçalı alım kaydı silindi.');
+      }
+    },
+    [lots, showToast]
+  );
+
+  const handleSaveManualPrice = useCallback(
+    async (assetId: string, manualPriceNative: number | null) => {
+      const target = assets.find((a) => a.id === assetId);
+      if (!target) return;
+      const updated: PortfolioAssetRecord = {
+        ...target,
+        manualPriceNative,
+        updatedAt: new Date().toISOString(),
+      };
+      await putAsset(updated);
+      setAssets((prev) => prev.map((a) => (a.id === assetId ? updated : a)));
+      showToast(
+        manualPriceNative
+          ? `${target.name} için manuel fiyat uygulandı.`
+          : `${target.name} otomatik piyasa fiyatına döndürüldü.`
+      );
+    },
+    [assets, showToast]
+  );
+
+  const handleExportJson = useCallback(async () => {
+    const payload = await exportPortfolioBackup();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `varliklarim-yedek-${getTodayISO()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, []);
+
+  const handleImportJson = useCallback(async (file: File) => {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const result = await importPortfolioBackup(parsed);
+
+    const [freshAssets, freshLots, freshSettings, freshCache] = await Promise.all([
+      getAllAssets(),
+      getAllLots(),
+      getAppSettings(),
+      loadCachedMarketSnapshot(),
+    ]);
+
+    setAssets(freshAssets);
+    setLots(freshLots);
+    setSettings(freshSettings);
+    setMarket(freshCache);
+
+    refreshLiveMarketData(freshAssets, [], {
+      fxSource: freshSettings.fxDataSource,
+      metalSource: freshSettings.metalDataSource,
+      stockSource: freshSettings.stockDataSource,
+    })
+      .then(setMarket)
+      .catch(() => {});
+    return result;
+  }, []);
+
+  const handleClearAll = useCallback(async () => {
+    await clearAllPortfolioData();
+    setAssets([]);
+    setLots([]);
+    setSelectedDetailAssetId(null);
+  }, []);
+
+  // Centralized USD-normalized portfolio metrics with automatic self-check
+  const summary = useMemo(
+    () => calculatePortfolioMetrics(assets, lots, market, settings),
+    [assets, lots, market, settings]
+  );
+
+  const selectedDetailValuation = useMemo(
+    () =>
+      selectedDetailAssetId
+        ? summary.assets.find((a) => a.asset.id === selectedDetailAssetId) || null
+        : null,
+    [selectedDetailAssetId, summary.assets]
+  );
+
+  const showBenchmark = settings.benchmarkType !== 'none';
+  const benchmarkDiffLabel = getBenchmarkDiffLabel(settings);
+  const benchmarkShortName = getBenchmarkShortName(settings);
+  const plainBenchmark = useMemo(() => {
+    switch (settings.benchmarkType) {
+      case 'gold':
+        return {
+          short: 'Altın',
+          ifAllLabel: 'Hepsini Altın alsaydım',
+          verbPhrase: 'Altın alsaydınız',
+        };
+      case 'silver':
+        return {
+          short: 'Gümüş',
+          ifAllLabel: 'Hepsini Gümüş alsaydım',
+          verbPhrase: 'Gümüş alsaydınız',
+        };
+      case 'eur':
+        return {
+          short: 'Euro',
+          ifAllLabel: 'Hepsini Euro tutsaydım',
+          verbPhrase: 'Euro tutsaydınız',
+        };
+      case 'usd':
+        return {
+          short: 'Dolar',
+          ifAllLabel: 'Hepsini Dolar tutsaydım',
+          verbPhrase: 'Dolar tutsaydınız',
+        };
+      case 'try':
+        return {
+          short: 'TL',
+          ifAllLabel: 'Hepsini TL tutsaydım',
+          verbPhrase: 'TL tutsaydınız',
+        };
+      case 'gov_bond':
+        return {
+          short: 'Tahvil',
+          ifAllLabel: 'Hepsini Tahvil yapsaydım',
+          verbPhrase: 'Tahvil yapsaydınız',
+        };
+      case 'stock_etf': {
+        const sym =
+          settings.benchmarkStockMode === 'symbol' && settings.benchmarkStockSymbol.trim()
+            ? settings.benchmarkStockSymbol.trim().toUpperCase()
+            : 'Hisse / ETF';
+        return {
+          short: sym,
+          ifAllLabel: `Hepsini ${sym} alsaydım`,
+          verbPhrase: `${sym} alsaydınız`,
+        };
+      }
+      default:
+        return null;
+    }
+  }, [settings.benchmarkType, settings.benchmarkStockMode, settings.benchmarkStockSymbol]);
+
+  const isTotalPositive = summary.totalProfitLossInBase >= 0;
+  const isTotalRealPositive = summary.totalRealProfitLossInBase >= 0;
+  const isTotalBenchPositive = summary.totalBenchmarkDiffInBase >= 0;
+  const isBenchEqual = Math.abs(summary.totalBenchmarkDiffInBase) < 0.01;
+
+  const firstAnomalyTarget = useMemo(() => {
+    for (const av of summary.assets) {
+      const badLot = av.lots.find((lv) => Boolean(lv.costAnomalyWarning));
+      if (badLot) {
+        return { asset: av.asset, lot: badLot.lot };
+      }
+    }
+    return null;
+  }, [summary.assets]);
+
+  const purchaseDateRangeLabel = useMemo(() => {
+    const dates = lots
+      .map((l) => l.purchaseDate)
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b));
+    if (dates.length === 0) return '';
+    const first = dates[0];
+    const last = dates[dates.length - 1];
+    return first === last
+      ? formatDateTR(first)
+      : `${formatDateTR(first)} – ${formatDateTR(last)}`;
+  }, [lots]);
+
+  return (
+    <div
+      id="app-shell"
+      className={`bg-[#F4F6FA] dark:bg-[#0B0F17] text-slate-900 dark:text-[#F1F5F9] transition-colors duration-150 ${
+        activeView === 'portfolio'
+          ? 'min-h-dvh'
+          : 'h-dvh flex flex-col overflow-hidden'
+      }`}
+    >
+      {/* Top Bar */}
+      <header
+        id="app-header"
+        className="sticky top-0 shrink-0 z-30 bg-[#F4F6FA]/90 dark:bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-[#1B2435]"
+      >
+        {/* App Brand Title Row: MD Portföy Logo + Finans Takip Sistemi */}
+        <div className="border-b border-slate-200/60 dark:border-[#1B2435]/80">
+          <div className="max-w-5xl mx-auto px-3 sm:px-6 py-2 flex items-center gap-2.5 sm:gap-3.5">
+            <button
+              id="btn-brand-home"
+              type="button"
+              onClick={() => setActiveView('markets')}
+              aria-label="MD Portföy — Finans Takip Sistemi"
+              className="inline-flex items-center gap-2.5 sm:gap-3.5 min-w-0 text-left group cursor-pointer"
+            >
+              <img
+                src="/assets/aistudio/MD_Portf_y_d3f33faf.png"
+                alt="MD Portföy"
+                className="h-9 sm:h-10 w-auto rounded-lg object-contain shrink-0 shadow-xs transition-transform duration-150 group-hover:scale-[1.01]"
+              />
+              <span className="text-base sm:text-xl font-bold tracking-tight text-slate-800 dark:text-[#F1F5F9] truncate">
+                Finans Takip Sistemi
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div className="max-w-5xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-4">
+          {/* 3 Custom Image Navigation Buttons */}
+          <nav
+            aria-label="Ana Sayfalar"
+            className="flex items-center gap-1.5 sm:gap-2 shrink-0"
+          >
+            {/* 1. Piyasalar (Altın · Döviz · Hisse & ETF) */}
+            <button
+              id="btn-nav-markets"
+              type="button"
+              onClick={() => setActiveView('markets')}
+              aria-label="Piyasalar (Altın, Döviz, Hisse ve ETF)"
+              aria-current={activeView === 'markets' ? 'page' : undefined}
+              title="Piyasalar (Altın · Döviz · Hisse & ETF)"
+              className={`relative w-10 h-10 rounded-xl overflow-hidden transition-all shrink-0 cursor-pointer ${
+                activeView === 'markets'
+                  ? 'ring-2 ring-[#B88926] dark:ring-[#D4A853] shadow-md shadow-[#B88926]/25 scale-[1.03]'
+                  : 'opacity-75 hover:opacity-100 ring-1 ring-slate-200/80 dark:ring-[#243046]'
+              }`}
+            >
+              <img
+                src="/assets/aistudio/001_1aed7228.png"
+                alt="Piyasalar"
+                className="w-full h-full object-cover"
+              />
+            </button>
+
+            {/* 2. Takip Listem */}
+            <button
+              id="btn-nav-watchlist"
+              type="button"
+              onClick={() => setActiveView('watchlist')}
+              aria-label="Takip Listem"
+              aria-current={activeView === 'watchlist' ? 'page' : undefined}
+              title="Takip Listem"
+              className={`relative w-10 h-10 rounded-xl transition-all shrink-0 cursor-pointer ${
+                activeView === 'watchlist'
+                  ? 'ring-2 ring-[#B88926] dark:ring-[#D4A853] shadow-md shadow-[#B88926]/25 scale-[1.03]'
+                  : 'opacity-80 hover:opacity-100 ring-1 ring-slate-200/80 dark:ring-[#243046]'
+              }`}
+            >
+              <span className="block w-full h-full rounded-xl overflow-hidden">
+                <img
+                  src="/assets/aistudio/002_c3be6588.png"
+                  alt="Takip Listem"
+                  className="w-full h-full object-cover"
+                />
+              </span>
+              {(settings.watchedAssetIds?.length ?? 0) > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-white/95 dark:bg-[#0B0F17]/95 border-[1.5px] border-emerald-500 dark:border-emerald-400 text-[10px] font-num font-bold text-emerald-700 dark:text-emerald-300 flex items-center justify-center leading-none shadow-sm shadow-emerald-500/30">
+                  {settings.watchedAssetIds?.length}
+                </span>
+              )}
+            </button>
+
+            {/* 3. Varlıklarım (Portföyüm) */}
+            <button
+              id="btn-nav-portfolio"
+              type="button"
+              onClick={() => setActiveView('portfolio')}
+              aria-label="Varlıklarım"
+              aria-current={activeView === 'portfolio' ? 'page' : undefined}
+              title="Varlıklarım"
+              className={`relative w-10 h-10 rounded-xl overflow-hidden transition-all shrink-0 cursor-pointer ${
+                activeView === 'portfolio'
+                  ? 'ring-2 ring-[#B88926] dark:ring-[#D4A853] shadow-md shadow-[#B88926]/25 scale-[1.03]'
+                  : 'opacity-75 hover:opacity-100 ring-1 ring-slate-200/80 dark:ring-[#243046]'
+              }`}
+            >
+              <img
+                src="/assets/aistudio/003_8ac3c628.png"
+                alt="Varlıklarım"
+                className="w-full h-full object-cover"
+              />
+            </button>
+          </nav>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <PWAInstallButton compact />
+
+            {/* Online / Offline Live Connection Indicator */}
+            <button
+              id="connection-status-badge"
+              type="button"
+              role="status"
+              onClick={() => {
+                if (isBrowserOnline && (statusFeedback === 'error' || market.isCachedFallback)) {
+                  openSettingsModal('sources');
+                }
+              }}
+              title={
+                statusFeedback === 'success'
+                  ? `Güncelleme başarılı · ${formatDateTimeTR(market.fetchedAt)}`
+                  : statusFeedback === 'error'
+                  ? isBrowserOnline
+                    ? 'Online ancak seçili veri kaynağından güncelleme alınamadı — kaynak değiştirmek için tıklayın'
+                    : 'Offline — İnternet bağlantısı yok'
+                  : isBrowserOnline
+                  ? `Online · Son güncelleme: ${formatDateTimeTR(market.fetchedAt)}`
+                  : `Offline · Önbellek verisi gösteriliyor (${formatDateTimeTR(market.fetchedAt)})`
+              }
+              className={`min-h-[40px] min-w-[78px] inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 select-none transition-colors ${
+                statusFeedback === 'error'
+                  ? 'border-red-200/90 dark:border-red-800/60 bg-red-50/90 dark:bg-red-950/30 text-red-700 dark:text-red-300'
+                  : isBrowserOnline
+                  ? 'border-emerald-200/90 dark:border-emerald-800/60 bg-emerald-50/90 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                  : 'border-red-200/90 dark:border-red-800/60 bg-red-50/90 dark:bg-red-950/30 text-red-700 dark:text-red-300'
+              } ${
+                isBrowserOnline && (statusFeedback === 'error' || market.isCachedFallback)
+                  ? 'cursor-pointer hover:opacity-90'
+                  : 'cursor-default'
+              }`}
+            >
+              <span
+                key={statusBlinking ? `blink-${statusBlinkKey}` : 'steady'}
+                className={`relative flex h-2.5 w-2.5 shrink-0 ${
+                  statusBlinking ? 'animate-led-fast-blink' : ''
+                }`}
+                aria-hidden="true"
+              >
+                {isBrowserOnline && !statusBlinking && statusFeedback !== 'error' && (
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                )}
+                <span
+                  className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
+                    isBrowserOnline
+                      ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.85)]'
+                      : 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)]'
+                  }`}
+                />
+              </span>
+
+              {statusFeedback === 'success' ? (
+                <Check
+                  key={`check-${statusBlinkKey}`}
+                  aria-label="Güncelleme başarılı"
+                  className={`w-4 h-4 stroke-[2.75] text-emerald-600 dark:text-emerald-400 ${
+                    statusBlinking ? 'animate-led-fast-blink' : ''
+                  }`}
+                />
+              ) : statusFeedback === 'error' ? (
+                <X
+                  key={`err-${statusBlinkKey}`}
+                  aria-label="Güncelleme yapılamadı"
+                  className={`w-4 h-4 stroke-[2.75] text-red-600 dark:text-red-400 ${
+                    statusBlinking ? 'animate-led-fast-blink' : ''
+                  }`}
+                />
+              ) : (
+                <span>{isBrowserOnline ? 'Online' : 'Offline'}</span>
+              )}
+            </button>
+
+            <button
+              id="btn-refresh-rates"
+              type="button"
+              onClick={handleManualRefresh}
+              disabled={refreshingMarket}
+              title="Piyasa verilerini yenile"
+              aria-label="Piyasa verilerini yenile"
+              className="min-h-[40px] w-[78px] sm:w-[84px] inline-flex flex-col items-stretch justify-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-[#243046] bg-white dark:bg-[#121824] hover:bg-slate-50 dark:hover:bg-[#1A2232] text-xs font-medium text-slate-700 dark:text-[#CBD5E1] transition-colors whitespace-nowrap shrink-0 disabled:opacity-90 cursor-pointer"
+            >
+              <span className="inline-flex items-center justify-center gap-1.5 leading-none">
+                <RefreshCw
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    refreshingMarket ? 'animate-spin text-orange-500' : ''
+                  }`}
+                />
+                <span>Yenile</span>
+              </span>
+
+              {/* 4 thin elongated LED bars underneath Yenile text */}
+              <span aria-hidden="true" className="flex items-center gap-1 w-full">
+                {[0, 1, 2, 3].map((idx) => {
+                  const isLit = idx < refreshLedCount;
+                  return (
+                    <span
+                      key={idx}
+                      className={`h-[3px] flex-1 rounded-full transition-all duration-200 ${
+                        isLit
+                          ? 'bg-orange-500 shadow-[0_0_6px_rgba(249,115,22,0.9)]'
+                          : 'bg-slate-200 dark:bg-[#243046]'
+                      }`}
+                    />
+                  );
+                })}
+              </span>
+            </button>
+
+            <button
+              id="btn-open-settings"
+              type="button"
+              onClick={() => openSettingsModal(null)}
+              aria-label="Ayarlar ve Yedekleme"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-slate-200 dark:border-[#243046] bg-white dark:bg-[#121824] hover:bg-slate-50 dark:hover:bg-[#1A2232] text-xs font-medium text-slate-700 dark:text-[#CBD5E1] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Ayarlar & Yedek</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main
+        id="main-content"
+        className={
+          activeView === 'portfolio'
+            ? 'max-w-5xl mx-auto px-4 sm:px-6 pt-4 pb-28 space-y-5'
+            : 'w-full max-w-5xl mx-auto px-4 sm:px-6 pt-4 pb-2 flex-1 min-h-0 flex flex-col gap-3 overflow-hidden'
+        }
+      >
+        {/* Online but market data source failed: offer quick source switch */}
+        {isBrowserOnline && showSourceSwitchPrompt && (
+          <div
+            id="source-switch-alert"
+            role="alert"
+            className="shrink-0 rounded-2xl border border-amber-300/80 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-950/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+          >
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <p className="text-amber-900 dark:text-amber-200 leading-relaxed">
+                İnternet bağlantınız açık (<strong>Online</strong>), ancak seçili piyasa veri
+                kaynağından güncelleme alınamadı. Başka bir ücretsiz kaynağa geçebilirsiniz.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                id="btn-switch-data-source"
+                type="button"
+                onClick={() => openSettingsModal('sources')}
+                className="min-h-[34px] px-3 py-1.5 rounded-xl bg-[#B88926] dark:bg-[#D4A853] text-white dark:text-[#0B0F17] font-semibold hover:opacity-95 transition-opacity whitespace-nowrap cursor-pointer"
+              >
+                Veri Kaynağını Değiştir
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSourceSwitchPrompt(false)}
+                aria-label="Uyarıyı kapat"
+                className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-amber-700 dark:text-amber-300 hover:bg-amber-200/50 dark:hover:bg-amber-900/40 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeView === 'markets' ? (
+          <MarketPricesView
+            mode="markets"
+            market={market}
+            activeBaseUnit={settings.activeBaseUnit}
+            stockDataSource={settings.stockDataSource}
+            watchedAssetIds={settings.watchedAssetIds || []}
+            customWatchedStocks={settings.customWatchedStocks || []}
+            activeTab={marketCategoryTab}
+            loadingStocks={loadingMarketStocks}
+            onChangeTab={setMarketCategoryTab}
+            onToggleWatch={handleToggleWatch}
+            onUnwatch={handleUnwatch}
+            onAddCustomStockAndWatch={handleAddCustomStockAndWatch}
+            onRequestStockQuotes={handleRequestStockQuotes}
+          />
+        ) : activeView === 'watchlist' ? (
+          <MarketPricesView
+            mode="watchlist"
+            market={market}
+            activeBaseUnit={settings.activeBaseUnit}
+            stockDataSource={settings.stockDataSource}
+            watchedAssetIds={settings.watchedAssetIds || []}
+            customWatchedStocks={settings.customWatchedStocks || []}
+            activeTab={watchlistCategoryTab}
+            loadingStocks={loadingMarketStocks}
+            onChangeTab={setWatchlistCategoryTab}
+            onToggleWatch={handleToggleWatch}
+            onUnwatch={handleUnwatch}
+            onAddCustomStockAndWatch={handleAddCustomStockAndWatch}
+            onRequestStockQuotes={handleRequestStockQuotes}
+            onGoToMarkets={(tab) => {
+              setMarketCategoryTab(tab);
+              setActiveView('markets');
+            }}
+          />
+        ) : (
+          <>
+            {/* TOP PANEL: Varlık Cinsi Selector + Half-Donut Chart + Collapsible Summary */}
+            <section
+              id="portfolio-summary"
+              className="rounded-2xl bg-white dark:bg-[#121824] border border-slate-200/80 dark:border-[#1F293B] p-5 sm:p-6"
+            >
+          {/* Half-Donut Chart */}
+          <div className="pt-1 pb-2">
+            <HalfDonutChart
+              assets={summary.assets}
+              baseUnit={settings.activeBaseUnit}
+              totalValueInBase={summary.totalValueInBase}
+              totalProfitLossInBase={summary.totalProfitLossInBase}
+              totalProfitLossPct={summary.totalProfitLossPct}
+              totalRealProfitLossInBase={summary.totalRealProfitLossInBase}
+              showRealProfitLoss={settings.showInflation && !summary.isMetalBase}
+              hoveredAssetId={hoveredAssetId}
+              onHoverAsset={setHoveredAssetId}
+              onSelectAsset={(assetId) => setSelectedDetailAssetId(assetId)}
+            />
+          </div>
+
+          {/* Collapsible Dropdown Tab for Summary Details + Base Unit Selector */}
+          <div className="mt-3 pt-3 border-t border-slate-100 dark:border-[#1B2435]">
+            <div className="flex items-stretch gap-2">
+              <button
+                id="btn-toggle-summary-details"
+                type="button"
+                onClick={() => setSummaryDetailsOpen((prev) => !prev)}
+                aria-expanded={summaryDetailsOpen}
+                aria-controls="summary-details-panel"
+                className="flex-1 min-w-0 min-h-[48px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 bg-slate-50/80 hover:bg-slate-100/90 dark:bg-[#0E141F] dark:hover:bg-[#161F30] border border-slate-200/70 dark:border-[#1E293D] transition-colors cursor-pointer"
+              >
+                <div className="flex flex-col text-left min-w-0">
+                  <span className="text-xs sm:text-[13px] font-semibold text-slate-700 dark:text-[#E2E8F0] inline-flex items-center gap-1.5">
+                    <span>Portföy Özeti</span>
+                    {firstAnomalyTarget && (
+                      <span
+                        title="Olağandışı alış birim fiyatı tespit edildi"
+                        className="inline-flex items-center text-amber-600 dark:text-amber-400"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-[11px] font-normal text-slate-500 dark:text-[#8494AB] truncate">
+                    (Kâr / Zarar, Kıyas & Enflasyon)
+                  </span>
+                </div>
+
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-[#8494AB] shrink-0">
+                  <span className="hidden sm:inline">
+                    {summaryDetailsOpen ? 'Gizle' : 'Aç'}
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 transition-transform duration-150 ${
+                      summaryDetailsOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </span>
+              </button>
+
+              <BaseUnitSelector
+                compact
+                activeUnit={settings.activeBaseUnit}
+                defaultUnit={settings.defaultBaseUnit}
+                enabledUnits={settings.enabledBaseUnits}
+                onSelectUnit={handleSelectBaseUnit}
+                onSetDefaultUnit={handleSetDefaultBaseUnit}
+              />
+            </div>
+
+            {summaryDetailsOpen && (
+              <div
+                id="summary-details-panel"
+                className="mt-3.5 space-y-3 text-xs sm:text-[13px]"
+              >
+                {firstAnomalyTarget && (
+                  <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300">
+                    <span className="inline-flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>{firstAnomalyTarget.asset.name}</strong> için girilen alış birim
+                        fiyatı olağandışı yüksek görünüyor (toplam tutar girilmiş olabilir).
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreselectedAsset(null);
+                        setEditingLotTarget(firstAnomalyTarget);
+                        setAddModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 font-semibold underline cursor-pointer whitespace-nowrap"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>Kaydı Düzelt</span>
+                    </button>
+                  </div>
+                )}
+
+                {summary.assets.length > 0 && (
+                  <div className="space-y-3">
+                    {/* 0. Toplam Varlık Karşılığı */}
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-medium text-slate-500 dark:text-[#8494AB]">
+                        Toplam Varlık Karşılığı{' '}
+                        <span className="text-[11px] font-num text-slate-400 dark:text-[#64748B]">
+                          ({summary.assets.length} varlık ·{' '}
+                          {BASE_UNITS[settings.activeBaseUnit].shortLabel})
+                        </span>
+                      </div>
+                      <div
+                        id="total-portfolio-value"
+                        className="font-num text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]"
+                      >
+                        {formatBaseAmount(summary.totalValueInBase, settings.activeBaseUnit)}
+                      </div>
+                    </div>
+
+                    {/* 1. Toplam Kâr / Zarar: Alım Maliyeti, Güncel Değer, Nominal K/Z & Varlık Kırılımı */}
+                    <div className="space-y-2.5 pt-2.5 border-t border-slate-100 dark:border-[#1A2334]">
+                      <div className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]">
+                        Toplam Kâr / Zarar
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+                          <span className="text-slate-500 dark:text-[#8494AB]">
+                            Alım Maliyeti{' '}
+                            {purchaseDateRangeLabel && (
+                              <span className="text-[11px] font-num text-slate-400 dark:text-[#64748B]">
+                                ({purchaseDateRangeLabel})
+                              </span>
+                            )}
+                          </span>
+                          <span className="font-num font-semibold text-slate-800 dark:text-[#E2E8F0] whitespace-nowrap">
+                            {formatBaseAmount(summary.totalCostInBase, settings.activeBaseUnit)}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+                          <span className="text-slate-500 dark:text-[#8494AB]">
+                            Güncel Değer{' '}
+                            <span className="text-[11px] font-num text-slate-400 dark:text-[#64748B]">
+                              ({formatDateTR(market.effectiveDate || getTodayISO())})
+                            </span>
+                          </span>
+                          <span className="font-num font-semibold text-slate-800 dark:text-[#E2E8F0] whitespace-nowrap">
+                            {formatBaseAmount(summary.totalValueInBase, settings.activeBaseUnit)}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 pt-1 border-t border-slate-100/80 dark:border-[#1A2334]/80">
+                          <span className="font-medium text-slate-600 dark:text-[#CBD5E1]">
+                            Kâr / Zarar{' '}
+                            <span className="text-[11px] font-normal text-slate-400 dark:text-[#64748B]">
+                              (Enflasyon öncesi)
+                            </span>
+                          </span>
+                          <span
+                            className={`font-num font-bold flex flex-wrap items-baseline gap-x-1.5 ${
+                              isTotalPositive
+                                ? 'text-[#0D9466] dark:text-[#10B981]'
+                                : 'text-[#DC2626] dark:text-[#EF4444]'
+                            }`}
+                          >
+                            <span className="whitespace-nowrap">
+                              {formatSignedBaseAmount(
+                                summary.totalProfitLossInBase,
+                                settings.activeBaseUnit
+                              )}
+                            </span>
+                            <span className="whitespace-nowrap">
+                              ({formatSignedPercent(summary.totalProfitLossPct)})
+                            </span>
+                          </span>
+                        </div>
+
+                        {settings.showInflation && !summary.isMetalBase && (
+                          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+                            <span className="font-medium text-slate-600 dark:text-[#CBD5E1]">
+                              Kâr / Zarar{' '}
+                              <span className="text-[11px] font-normal text-slate-400 dark:text-[#64748B]">
+                                (Enflasyon sonrası)
+                              </span>
+                            </span>
+                            <span
+                              className={`font-num font-bold flex flex-wrap items-baseline gap-x-1.5 ${
+                                isTotalRealPositive
+                                  ? 'text-[#0D9466] dark:text-[#10B981]'
+                                  : 'text-[#DC2626] dark:text-[#EF4444]'
+                              }`}
+                            >
+                              <span className="whitespace-nowrap">
+                                {formatSignedBaseAmount(
+                                  summary.totalRealProfitLossInBase,
+                                  settings.activeBaseUnit
+                                )}
+                              </span>
+                              <span className="whitespace-nowrap">
+                                ({formatSignedPercent(summary.totalRealProfitLossPct)})
+                              </span>
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Varlık Kırılımı: her varlığın Alım Maliyeti -> Güncel Değer ve Kâr / Zararı */}
+                      <div
+                        id="summary-asset-breakdown"
+                        className="rounded-xl bg-slate-50/80 dark:bg-[#0E141F] border border-slate-200/60 dark:border-[#1B2435] px-3 py-2.5 space-y-2"
+                      >
+                        <div className="text-[11px] font-medium text-slate-400 dark:text-[#64748B]">
+                          Varlık Bazlı Durum
+                        </div>
+                        {summary.assets.map((av) => {
+                          const isAssetPos = av.profitLossInBase >= 0;
+                          return (
+                            <button
+                              key={av.asset.id}
+                              type="button"
+                              onClick={() => setSelectedDetailAssetId(av.asset.id)}
+                              className={`w-full text-left space-y-0.5 rounded-xl bg-white dark:bg-[#121824] border px-2.5 py-2 hover:brightness-[0.985] dark:hover:brightness-105 transition-all cursor-pointer ${getPerformanceCardTint(
+                                av.profitLossInBase
+                              )}`}
+                            >
+                              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[12px]">
+                                <span className="inline-flex items-center gap-2 text-slate-700 dark:text-[#E2E8F0] min-w-0">
+                                  <span
+                                    className="w-2 h-2 rounded-full shrink-0"
+                                    style={{ backgroundColor: av.asset.color }}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="font-medium break-words">{av.asset.name}</span>
+                                </span>
+                                <span
+                                  className={`font-num font-semibold whitespace-nowrap ${
+                                    av.profitLossInBase === 0
+                                      ? 'text-slate-500 dark:text-[#8494AB]'
+                                      : isAssetPos
+                                      ? 'text-[#0D9466] dark:text-[#10B981]'
+                                      : 'text-[#DC2626] dark:text-[#EF4444]'
+                                  }`}
+                                >
+                                  {formatSignedBaseAmount(
+                                    av.profitLossInBase,
+                                    settings.activeBaseUnit
+                                  )}{' '}
+                                  <span className="text-[11px] opacity-85">
+                                    ({formatSignedPercent(av.profitLossPct)})
+                                  </span>
+                                </span>
+                              </div>
+                              <div className="pl-4 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-num text-slate-400 dark:text-[#64748B]">
+                                <span>
+                                  Alım:{' '}
+                                  {formatBaseAmount(av.totalCostInBase, settings.activeBaseUnit)}
+                                </span>
+                                <span aria-hidden="true">→</span>
+                                <span>
+                                  Güncel:{' '}
+                                  {formatBaseAmount(
+                                    av.currentValueInBase,
+                                    settings.activeBaseUnit
+                                  )}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 2. Plain-Turkish "Bunun Yerine Ne Alsaydım?" Comparison */}
+                    <div className="space-y-2 pt-2.5 border-t border-slate-100 dark:border-[#1A2334]">
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                        <label
+                          htmlFor="quick-benchmark-select"
+                          className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
+                        >
+                          Bunun Yerine Ne Alsaydım?
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            id="quick-benchmark-select"
+                            value={settings.benchmarkType}
+                            onChange={(e) =>
+                              handleQuickBenchmarkChange(e.target.value as BenchmarkType)
+                            }
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-xs font-medium text-slate-800 dark:text-[#E2E8F0] focus:outline-none focus:border-[#B88926] dark:focus:border-[#D4A853] cursor-pointer"
+                          >
+                            {BENCHMARK_OPTIONS.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => setSettingsOpen(true)}
+                            title="Kıyaslama ve enflasyon ayarlarını düzenle"
+                            aria-label="Kıyaslama ve enflasyon ayarlarını düzenle"
+                            className="min-w-[30px] min-h-[30px] inline-flex items-center justify-center rounded-lg text-[#9E741D] dark:text-[#D4A853] hover:bg-slate-100 dark:hover:bg-[#1E293D] transition-colors cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {showBenchmark && plainBenchmark && (
+                        <div className="rounded-xl bg-slate-50/80 dark:bg-[#0E141F] border border-slate-200/60 dark:border-[#1B2435] px-3 py-2.5 space-y-1.5">
+                          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                            <span
+                              className={
+                                !isBenchEqual && !isTotalBenchPositive
+                                  ? 'font-semibold text-[#8A5A00] dark:text-[#F5C542]'
+                                  : 'text-slate-500 dark:text-[#8494AB]'
+                              }
+                            >
+                              {plainBenchmark.ifAllLabel}:
+                            </span>
+                            <span
+                              className={`font-num font-semibold whitespace-nowrap ${
+                                !isBenchEqual && !isTotalBenchPositive
+                                  ? 'text-[#8A5A00] dark:text-[#F5C542]'
+                                  : 'text-slate-800 dark:text-[#E2E8F0]'
+                              }`}
+                            >
+                              {formatBaseAmount(
+                                summary.totalBenchmarkValueInBase,
+                                settings.activeBaseUnit
+                              )}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                            <span
+                              className={
+                                !isBenchEqual && isTotalBenchPositive
+                                  ? 'font-semibold text-[#8A5A00] dark:text-[#F5C542]'
+                                  : 'text-slate-500 dark:text-[#8494AB]'
+                              }
+                            >
+                              Bugünkü mevcut portföyünüz:
+                            </span>
+                            <span
+                              className={`font-num font-semibold whitespace-nowrap ${
+                                !isBenchEqual && isTotalBenchPositive
+                                  ? 'text-[#8A5A00] dark:text-[#F5C542]'
+                                  : 'text-slate-800 dark:text-[#E2E8F0]'
+                              }`}
+                            >
+                              {formatBaseAmount(summary.totalValueInBase, settings.activeBaseUnit)}
+                            </span>
+                          </div>
+
+                          <div className="pt-1.5 border-t border-slate-200/60 dark:border-[#1B2435] space-y-1">
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                              <span
+                                className={`font-semibold ${
+                                  isBenchEqual
+                                    ? 'text-slate-600 dark:text-[#CBD5E1]'
+                                    : 'text-[#8A5A00] dark:text-[#F5C542]'
+                                }`}
+                              >
+                                {isBenchEqual
+                                  ? 'Fark yok — aynı sonuç'
+                                  : isTotalBenchPositive
+                                  ? 'Mevcut portföyünüz daha avantajlı'
+                                  : `${plainBenchmark.short} daha avantajlı olurdu`}
+                              </span>
+                              <span
+                                className={`font-num font-bold whitespace-nowrap ${
+                                  isBenchEqual
+                                    ? 'text-slate-500 dark:text-[#8494AB]'
+                                    : isTotalBenchPositive
+                                    ? 'text-[#0D9466] dark:text-[#10B981]'
+                                    : 'text-[#DC2626] dark:text-[#EF4444]'
+                                }`}
+                              >
+                                {formatSignedBaseAmount(
+                                  summary.totalBenchmarkDiffInBase,
+                                  settings.activeBaseUnit
+                                )}{' '}
+                                ({formatSignedPercent(summary.totalBenchmarkDiffPct)})
+                              </span>
+                            </div>
+
+                            {!isBenchEqual && (
+                              <p className="text-[11px] leading-relaxed text-slate-500 dark:text-[#8494AB]">
+                                {isTotalBenchPositive
+                                  ? `İyi ki mevcut yatırımlarınızı seçmişsiniz; tüm paranızla sadece ${plainBenchmark.verbPhrase} bugün ${formatBaseAmount(
+                                      Math.abs(summary.totalBenchmarkDiffInBase),
+                                      settings.activeBaseUnit
+                                    )} daha az paranız olacaktı.`
+                                  : `Tüm paranızla sadece ${plainBenchmark.verbPhrase} bugün ${formatBaseAmount(
+                                      Math.abs(summary.totalBenchmarkDiffInBase),
+                                      settings.activeBaseUnit
+                                    )} daha fazla paranız olacaktı.`}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {showBenchmark && summary.hasBenchmarkWarning && summary.benchmarkWarningText && (
+                      <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 px-3 py-2 flex items-start gap-2 text-[11.5px] text-amber-800 dark:text-amber-300">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span>{summary.benchmarkWarningText}</span>
+                      </div>
+                    )}
+
+                    {showBenchmark && !summary.hasBenchmarkWarning && summary.benchmarkUsesReferenceData && (
+                      <p className="text-[11px] text-slate-400 dark:text-[#64748B]">
+                        Geçmiş tarihli altın/gümüş kıyaslamasında tarihsel referans ons fiyatları
+                        kullanıldı.
+                      </p>
+                    )}
+
+                    {/* 3. Plain-Turkish Inflation & Real Purchasing Power (Existing Portfolio) */}
+                    {settings.showInflation ? (
+                      <div className="space-y-2 pt-2.5 border-t border-slate-100 dark:border-[#1A2334]">
+                        <div className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]">
+                          Enflasyon Sonrası Gerçek Durum
+                        </div>
+
+                        {summary.isMetalBase ? (
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                              <span className="inline-flex flex-wrap items-center gap-1.5 text-slate-500 dark:text-[#8494AB]">
+                                <span>
+                                  Enflasyon:{' '}
+                                  <span className="text-[11px] font-num text-slate-400 dark:text-[#64748B]">
+                                    (
+                                    {settings.inflationMode === 'source'
+                                      ? `${summary.effectiveInflationCurrency} · %${summary.effectiveInflationPct.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`
+                                      : settings.inflationMode === 'annual'
+                                      ? `${settings.inflationCurrency} · Yıllık %${settings.annualInflationRate.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}`
+                                      : `${settings.inflationCurrency} · Dönemsel %${settings.periodicInflationRate.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}`}
+                                    )
+                                  </span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setSettingsOpen(true)}
+                                  aria-label="Enflasyon ayarını düzenle"
+                                  title="Enflasyon kaynağını veya oranını düzenle"
+                                  className="p-0.5 rounded text-[#9E741D] dark:text-[#D4A853] hover:opacity-80 cursor-pointer"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                              </span>
+                              <span
+                                className={`font-num font-semibold whitespace-nowrap ${
+                                  summary.referenceInflationLossInInflCur < 0
+                                    ? 'text-[#DC2626] dark:text-[#EF4444]'
+                                    : 'text-slate-700 dark:text-[#CBD5E1]'
+                                }`}
+                              >
+                                {formatSignedCurrencyAmount(
+                                  summary.referenceInflationLossInInflCur,
+                                  summary.effectiveInflationCurrency
+                                )}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                              <span className="text-slate-600 dark:text-[#94A3B8]">
+                                Bugünkü Paranızın Gerçek Alım Gücü ({summary.effectiveInflationCurrency})
+                              </span>
+                              <span className="font-num font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
+                                {formatCurrencyAmount(
+                                  summary.referenceRealValueInInflCur,
+                                  summary.effectiveInflationCurrency
+                                )}
+                              </span>
+                            </div>
+
+                            <p className="text-[11px] leading-relaxed text-slate-400 dark:text-[#64748B]">
+                              Altın ve gümüş gram/ons olarak erimez; bu yüzden alım gücü referans
+                              para birimi ({summary.effectiveInflationCurrency}) üzerinden
+                              gösterilir.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                              <span className="inline-flex flex-wrap items-center gap-1.5 text-slate-500 dark:text-[#8494AB]">
+                                <span>
+                                  Enflasyon:{' '}
+                                  <span className="text-[11px] font-num text-slate-400 dark:text-[#64748B]">
+                                    (
+                                    {settings.inflationMode === 'source'
+                                      ? `${summary.effectiveInflationCurrency} · %${summary.effectiveInflationPct.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`
+                                      : settings.inflationMode === 'annual'
+                                      ? `${settings.inflationCurrency} · Yıllık %${settings.annualInflationRate.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}`
+                                      : `${settings.inflationCurrency} · Dönemsel %${settings.periodicInflationRate.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}`}
+                                    )
+                                  </span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setSettingsOpen(true)}
+                                  aria-label="Enflasyon ayarını düzenle"
+                                  title="Enflasyon kaynağını veya oranını düzenle"
+                                  className="p-0.5 rounded text-[#9E741D] dark:text-[#D4A853] hover:opacity-80 cursor-pointer"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                              </span>
+                              <span
+                                className={`font-num font-semibold whitespace-nowrap ${
+                                  summary.totalInflationLossInBase < 0
+                                    ? 'text-[#DC2626] dark:text-[#EF4444]'
+                                    : 'text-slate-700 dark:text-[#CBD5E1]'
+                                }`}
+                              >
+                                {formatSignedBaseAmount(
+                                  summary.totalInflationLossInBase,
+                                  settings.activeBaseUnit
+                                )}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                              <span className="text-slate-600 dark:text-[#94A3B8]">
+                                Bugünkü Paranızın Gerçek Alım Gücü
+                              </span>
+                              <span className="font-num font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
+                                {formatBaseAmount(
+                                  summary.totalRealValueInBase,
+                                  settings.activeBaseUnit
+                                )}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 pt-1 border-t border-slate-100/80 dark:border-[#1A2334]/80">
+                              <span className="font-medium text-slate-600 dark:text-[#CBD5E1]">
+                                Enflasyon Düştükten Sonra Net Kâr / Zarar
+                              </span>
+                              <span
+                                className={`font-num font-bold flex flex-wrap items-baseline gap-x-1.5 ${
+                                  isTotalRealPositive
+                                    ? 'text-[#0D9466] dark:text-[#10B981]'
+                                    : 'text-[#DC2626] dark:text-[#EF4444]'
+                                }`}
+                              >
+                                <span className="whitespace-nowrap">
+                                  {formatSignedBaseAmount(
+                                    summary.totalRealProfitLossInBase,
+                                    settings.activeBaseUnit
+                                  )}
+                                </span>
+                                <span className="whitespace-nowrap">
+                                  ({formatSignedPercent(summary.totalRealProfitLossPct)})
+                                </span>
+                              </span>
+                            </div>
+
+                            <p className="text-[11px] leading-relaxed text-slate-500 dark:text-[#8494AB]">
+                              {isTotalRealPositive
+                                ? `Enflasyona yenilmediniz: fiyat artışları düşüldükten sonra gerçek alım gücünüz ${formatBaseAmount(
+                                    summary.totalRealProfitLossInBase,
+                                    settings.activeBaseUnit
+                                  )} artmış.`
+                                : `Enflasyon nedeniyle gerçek alım gücünüz yatırdığınız paraya göre ${formatBaseAmount(
+                                    Math.abs(summary.totalRealProfitLossInBase),
+                                    settings.activeBaseUnit
+                                  )} azalmış.`}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-[#8494AB]">
+                        <span>Enflasyon hesabı kapalı</span>
+                        <button
+                          type="button"
+                          onClick={() => setSettingsOpen(true)}
+                          className="inline-flex items-center gap-1 text-[#9E741D] dark:text-[#D4A853] font-medium hover:underline cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Enflasyon Ayarla</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Quiet Market Data Freshness Line */}
+                <div className="pt-3 border-t border-slate-100 dark:border-[#1A2334] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 dark:text-[#64748B]">
+                  <span>
+                    Kaynak: {market.source}
+                    {market.isCachedFallback ? ' (Önbellek)' : ''}
+                  </span>
+                  <span className="font-num">
+                    Son güncelleme: {formatDateTimeTR(market.fetchedAt)}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* ASSET LIST SECTION (Screenshot 2 Clean Main Screen Layout) */}
+        <section id="asset-list" aria-label="Varlık listesi">
+          {!dbReady ? (
+            <div className="rounded-2xl bg-white dark:bg-[#121824] border border-slate-200/80 dark:border-[#1F293B] divide-y divide-slate-100 dark:divide-[#1B2435]">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="h-20 px-5 py-4 animate-pulse" />
+              ))}
+            </div>
+          ) : summary.assets.length === 0 ? (
+            <div
+              id="empty-portfolio-state"
+              className="rounded-2xl bg-white dark:bg-[#121824] border border-slate-200/80 dark:border-[#1F293B] px-6 py-12 text-center"
+            >
+              <p className="text-sm sm:text-base font-medium text-slate-700 dark:text-[#CBD5E1]">
+                Portföyünüzde henüz kayıtlı varlık bulunmuyor.
+              </p>
+              <p className="mt-1.5 text-xs sm:text-sm text-slate-500 dark:text-[#8494AB] max-w-md mx-auto">
+                Döviz, altın, gümüş veya hisse/ETF eklemek için sağ alttaki{' '}
+                <strong className="text-[#9E741D] dark:text-[#D4A853]">+</strong> butonuna dokunun.
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-2xl bg-white dark:bg-[#121824] border border-slate-200/80 dark:border-[#1F293B]">
+              {/* Column Header Row */}
+              <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-slate-200/80 dark:border-[#1E293D] bg-slate-50/70 dark:bg-[#0E131D]/60 rounded-t-2xl text-xs font-semibold text-slate-500 dark:text-[#8494AB]">
+                <span>Varlık Adı / Kur</span>
+                <span>Miktar / Adet</span>
+              </div>
+
+              {/* Asset Rows */}
+              <div className="divide-y divide-slate-100 dark:divide-[#1B2435]">
+                {summary.assets.map((valuation) => (
+                  <AssetListRow
+                    key={valuation.asset.id}
+                    valuation={valuation}
+                    baseUnit={settings.activeBaseUnit}
+                    showInflation={settings.showInflation}
+                    showBenchmark={showBenchmark}
+                    benchmarkDiffLabel={benchmarkDiffLabel}
+                    benchmarkShortName={benchmarkShortName}
+                    isHighlighted={hoveredAssetId === valuation.asset.id}
+                    onHover={setHoveredAssetId}
+                    onOpenDetails={(assetId) => setSelectedDetailAssetId(assetId)}
+                    onUpdateAsset={(assetId) => {
+                      const target = assets.find((a) => a.id === assetId) || null;
+                      setEditingLotTarget(null);
+                      setPreselectedAsset(target);
+                      setAddModalOpen(true);
+                    }}
+                    onEditLot={(asset, lot) => {
+                      setPreselectedAsset(null);
+                      setEditingLotTarget({ asset, lot });
+                      setAddModalOpen(true);
+                    }}
+                    onOpenSettings={() => setSettingsOpen(true)}
+                    onRemoveAsset={handleRemoveAsset}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+
+        <VersionFooterButton />
+          </>
+        )}
+      </main>
+
+      {/* Fixed Bottom-Right "+" FAB Button (shown on Varlıklarım portfolio page) */}
+      {activeView === 'portfolio' && (
+        <button
+          id="btn-add-asset"
+          type="button"
+          onClick={() => {
+            setPreselectedAsset(null);
+            setEditingLotTarget(null);
+            setAddModalOpen(true);
+          }}
+          aria-label="Yeni yatırım ekle"
+          className="fixed right-5 bottom-6 sm:right-8 sm:bottom-8 z-30 w-14 h-14 rounded-2xl bg-[#B88926] dark:bg-[#D4A853] hover:bg-[#9E741D] dark:hover:bg-[#E0B866] text-white dark:text-[#0B0F17] shadow-lg shadow-[#B88926]/30 dark:shadow-black/50 flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+        >
+          <Plus className="w-6 h-6 stroke-[2.5]" />
+        </button>
+      )}
+
+      {/* Modals — AddInvestmentModal rendered AFTER LotDetailModal with z-[60] so edit/add always appears on top */}
+      <LotDetailModal
+        valuation={selectedDetailValuation}
+        baseUnit={settings.activeBaseUnit}
+        marketRates={market.rates}
+        marketEffectiveDate={market.effectiveDate}
+        inflationRates={market.inflationRates}
+        settings={settings}
+        showInflation={settings.showInflation}
+        onClose={() => setSelectedDetailAssetId(null)}
+        onEditLot={(asset, lot) => {
+          setPreselectedAsset(null);
+          setEditingLotTarget({ asset, lot });
+          setAddModalOpen(true);
+        }}
+        onDeleteLot={handleDeleteLot}
+      />
+
+      <AddInvestmentModal
+        isOpen={addModalOpen}
+        onClose={() => {
+          setAddModalOpen(false);
+          setPreselectedAsset(null);
+          setEditingLotTarget(null);
+        }}
+        market={market}
+        preselectedAsset={preselectedAsset}
+        editingLot={editingLotTarget}
+        onSaveLot={handleSaveLot}
+        onSaveManualPrice={handleSaveManualPrice}
+      />
+
+      <SettingsModal
+        isOpen={settingsOpen}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsInitialTab(null);
+        }}
+        settings={settings}
+        inflationRates={market.inflationRates}
+        inflationSource={market.inflationSource}
+        initialOpenTab={settingsInitialTab}
+        onUpdateSettings={handleUpdateSettings}
+        onExportJson={handleExportJson}
+        onImportJson={handleImportJson}
+        onClearAll={handleClearAll}
+      />
+
+      {/* Offline Indicator */}
+      <OfflineIndicator lastUpdatedAt={market.fetchedAt} />
+
+      {/* Subtle Toast Feedback */}
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-24 sm:bottom-8 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-[#1E293D] border border-slate-700/60 dark:border-[#334461] text-xs font-medium text-white shadow-xl whitespace-nowrap"
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
