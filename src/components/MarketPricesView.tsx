@@ -223,15 +223,24 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     }
   }, [mode, quoteUnit]);
   const [unitMenuOpen, setUnitMenuOpen] = useState(false);
+  const [unitMenuAlignLeft, setUnitMenuAlignLeft] = useState(false);
   const unitMenuRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [historyAsset, setHistoryAsset] = useState<CatalogAsset | null>(null);
   const attemptedStockKeysRef = useRef<Set<string>>(new Set());
 
-  // Close unit dropdown on outside click or Escape
+  const updateUnitMenuAlignment = () => {
+    if (!unitMenuRef.current) return;
+    const rect = unitMenuRef.current.getBoundingClientRect();
+    // Anchor left-0 only if right-0 would overflow past the left edge of the viewport
+    setUnitMenuAlignLeft(rect.right < 256);
+  };
+
+  // Close unit dropdown on outside click/tap or Escape, and keep alignment inside viewport on resize
   useEffect(() => {
     if (!unitMenuOpen) return;
-    const handleOutside = (e: MouseEvent) => {
+    updateUnitMenuAlignment();
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
       if (unitMenuRef.current && !unitMenuRef.current.contains(e.target as Node)) {
         setUnitMenuOpen(false);
       }
@@ -239,11 +248,18 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setUnitMenuOpen(false);
     };
+    const handleResize = () => {
+      updateUnitMenuAlignment();
+    };
     document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside, { passive: true });
     window.addEventListener('keydown', handleKey);
+    window.addEventListener('resize', handleResize);
     return () => {
       document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
       window.removeEventListener('keydown', handleKey);
+      window.removeEventListener('resize', handleResize);
     };
   }, [unitMenuOpen]);
 
@@ -459,12 +475,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     >
       {/* Fixed Header & Horizontal Tabs Card */}
       <div className="relative z-20 shrink-0 rounded-2xl bg-white dark:bg-[#121824] border border-slate-200/80 dark:border-[#1F293B] p-4 sm:p-5 space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+        <div className="flex items-start sm:items-center justify-between gap-2.5 sm:gap-3">
+          <div className="min-w-0 flex-1">
             <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-[#F1F5F9]">
               {mode === 'markets' ? 'Piyasalar' : 'Takip Listem'}
             </h2>
-            <p className="text-[11px] font-num text-slate-500 dark:text-[#8494AB] mt-0.5">
+            <p className="text-[11px] font-num text-slate-500 dark:text-[#8494AB] mt-0.5 leading-snug">
               {mode === 'markets'
                 ? `Güncel piyasa fiyatları · ${formatDateTimeTR(market.fetchedAt)}`
                 : `${watchedAssetIds.length} takip edilen varlık · ${formatDateTimeTR(
@@ -478,7 +494,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             <button
               id={`btn-market-quote-unit-${mode}`}
               type="button"
-              onClick={() => setUnitMenuOpen((prev) => !prev)}
+              onClick={() => {
+                if (!unitMenuOpen) {
+                  updateUnitMenuAlignment();
+                }
+                setUnitMenuOpen((prev) => !prev);
+              }}
               aria-haspopup="listbox"
               aria-expanded={unitMenuOpen}
               aria-label="Fiyat gösterim birimi seç"
@@ -502,7 +523,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 id={`listbox-market-quote-unit-${mode}`}
                 role="listbox"
                 aria-label="Gösterim para birimi ve değer araçları"
-                className="absolute right-0 top-full mt-2 z-50 w-60 max-h-72 overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-[#141B29] border border-slate-200 dark:border-[#263248] shadow-xl shadow-black/15 dark:shadow-black/50 p-1.5"
+                className={`absolute ${
+                  unitMenuAlignLeft ? 'left-0' : 'right-0'
+                } top-full mt-2 z-50 w-60 max-w-[calc(100vw-2rem)] max-h-[min(18rem,calc(100dvh-14rem))] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-[#141B29] border border-slate-200 dark:border-[#263248] shadow-xl shadow-black/15 dark:shadow-black/50 p-1.5`}
               >
                 <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400 dark:text-[#64748B]">
                   Ana Para Birimleri

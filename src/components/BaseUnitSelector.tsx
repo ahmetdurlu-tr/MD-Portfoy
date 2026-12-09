@@ -109,7 +109,7 @@ export const BaseUnitSelector: React.FC<BaseUnitSelectorProps> = ({
           aria-label="Varlık cinsi seçimi"
           className={`absolute ${
             alignLeft ? 'left-0' : 'right-0'
-          } top-full mt-2 z-40 w-60 max-w-[calc(100vw-2rem)] rounded-2xl bg-white dark:bg-[#141B29] border border-slate-200 dark:border-[#263248] shadow-xl shadow-black/15 dark:shadow-black/50 p-1.5`}
+          } top-full mt-2 z-40 w-60 max-w-[calc(100vw-2rem)] max-h-[min(20rem,calc(100dvh-14rem))] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-[#141B29] border border-slate-200 dark:border-[#263248] shadow-xl shadow-black/15 dark:shadow-black/50 p-1.5`}
         >
           <div className="px-2.5 py-1.5 text-[11px] font-medium text-slate-500 dark:text-[#8494AB] border-b border-slate-100 dark:border-[#1E293D] mb-1">
             Gösterim Birimi (Tek Tıkla Geçiş)
