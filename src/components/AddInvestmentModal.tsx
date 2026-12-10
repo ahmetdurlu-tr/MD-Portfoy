@@ -27,6 +27,7 @@ import {
   LotRecord,
   MarketRatesSnapshot,
   PortfolioAssetRecord,
+  PortfolioPerson,
 } from '../types/portfolio';
 import { formatCurrencyAmount, formatDateTR } from '../utils/formatters';
 
@@ -36,10 +37,13 @@ interface AddInvestmentModalProps {
   market: MarketRatesSnapshot;
   preselectedAsset?: PortfolioAssetRecord | null;
   editingLot?: { asset: PortfolioAssetRecord; lot: LotRecord } | null;
+  people?: PortfolioPerson[];
+  defaultPersonId?: string;
   onSaveLot: (payload: {
     catalogAsset: CatalogAsset;
     existingAssetId?: string;
     editingLotId?: string;
+    personId?: string;
     quantity: number;
     purchaseDate: string;
     purchasePrice: number;
@@ -64,12 +68,17 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
   market,
   preselectedAsset,
   editingLot,
+  people = [],
+  defaultPersonId,
   onSaveLot,
   onSaveManualPrice,
 }) => {
   const [category, setCategory] = useState<AssetCategory>('metal');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCatalog, setSelectedCatalog] = useState<CatalogAsset | null>(null);
+  const [selectedPersonId, setSelectedPersonId] = useState<string>(
+    defaultPersonId || people[0]?.id || 'default'
+  );
 
   // Form fields
   const [quantity, setQuantity] = useState('');
@@ -104,6 +113,9 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
     setManualPriceOpen(false);
     setManualPriceTouched(false);
     const initialAsset = editingLot?.asset || preselectedAsset || null;
+    const initialPerson =
+      initialAsset?.personId || defaultPersonId || people[0]?.id || 'default';
+    setSelectedPersonId(initialPerson);
     const initialManual =
       initialAsset && typeof initialAsset.manualPriceNative === 'number' && initialAsset.manualPriceNative > 0
         ? initialAsset.manualPriceNative
@@ -177,7 +189,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
     setCommission('0');
     setNote('');
     setPriceStatusText('');
-  }, [isOpen, preselectedAsset, editingLot, market.rates]);
+  }, [isOpen, preselectedAsset, editingLot, market.rates, defaultPersonId, people]);
 
   const isSameCurrencyCash = Boolean(
     selectedCatalog &&
@@ -372,6 +384,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
         catalogAsset: selectedCatalog,
         existingAssetId: editingLot?.asset.id || preselectedAsset?.id,
         editingLotId: editingLot?.lot.id,
+        personId: editingLot?.asset.personId || preselectedAsset?.personId || selectedPersonId,
         quantity: parsedQty,
         purchaseDate,
         purchasePrice: effectiveUnitPrice,
@@ -527,6 +540,13 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
                 </div>
                 <div className="text-xs text-slate-500 dark:text-[#8494AB] font-num">
                   {selectedCatalog.symbol} · Birim: {selectedCatalog.unitLabel}
+                  {people.length > 1 && (preselectedAsset || editingLot) && (
+                    <>
+                      {' '}
+                      ·{' '}
+                      {people.find((p) => p.id === selectedPersonId)?.name || people[0]?.name}
+                    </>
+                  )}
                 </div>
               </div>
               {!preselectedAsset && !editingLot && (
@@ -539,6 +559,30 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
                 </button>
               )}
             </div>
+
+            {/* Person / Owner Selector (shown when multiple people exist and adding new investment) */}
+            {people.length > 1 && !preselectedAsset && !editingLot && (
+              <div>
+                <label
+                  htmlFor="select-lot-person"
+                  className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5"
+                >
+                  Kişi / Portföy
+                </label>
+                <select
+                  id="select-lot-person"
+                  value={selectedPersonId}
+                  onChange={(e) => setSelectedPersonId(e.target.value)}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-sm font-medium text-slate-900 dark:text-[#F1F5F9] focus:outline-none focus:border-[#B88926] dark:focus:border-[#D4A853]"
+                >
+                  {people.map((person) => (
+                    <option key={person.id} value={person.id}>
+                      {person.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Quantity & Date */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

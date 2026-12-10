@@ -37,8 +37,29 @@ export interface CatalogAsset {
   isin?: string;
 }
 
+export type PersonIconId =
+  | 'wallet'
+  | 'user'
+  | 'heart'
+  | 'baby'
+  | 'home'
+  | 'briefcase'
+  | 'graduation'
+  | 'star';
+
+export type PortfolioPrivacyMode = 'unset' | 'none' | 'pin';
+
+export interface PortfolioPerson {
+  id: string;
+  name: string;
+  icon?: PersonIconId;
+  createdAt: string;
+}
+
 export interface PortfolioAssetRecord {
   id: string;
+  /** Portfolio owner person ID; undefined maps to default primary person */
+  personId?: string;
   catalogId: string;
   symbol: string;
   name: string;
@@ -119,7 +140,7 @@ export type MetalDataSource =
   | 'jsdelivr'
   | 'yahoo';
 
-export type StockDataSource = 'auto' | 'bist' | 'tradingview' | 'tradegate' | 'yahoo';
+export type StockDataSource = 'auto' | 'bist' | 'nasdaq' | 'tradingview' | 'tradegate' | 'yahoo';
 
 export interface AppSettings {
   defaultBaseUnit: BaseUnitId;
@@ -155,6 +176,12 @@ export interface AppSettings {
   watchedAssetIds?: string[];
   /** Custom user-added stock/ETF symbols tracked in Markets/Watchlist */
   customWatchedStocks?: CatalogAsset[];
+  /** People / portfolio owners tracked in the Varlıklarım tab */
+  portfolioPeople?: PortfolioPerson[];
+  /** Privacy lock mode for the Varlıklarım tab ('unset' | 'none' | 'pin') */
+  portfolioPrivacyMode?: PortfolioPrivacyMode;
+  /** Simple 6-digit numeric PIN for hiding/showing Varlıklarım on device */
+  portfolioPrivacyPin?: string;
   theme: 'dark' | 'light';
 }
 

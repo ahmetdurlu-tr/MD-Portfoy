@@ -921,6 +921,44 @@ async function fetchBistBatchQuotes(
 }
 
 /**
+ * Free, keyless, browser-CORS-enabled batch NASDAQ quotes via TradingView America Scanner.
+ */
+async function fetchNasdaqBatchQuotes(
+  symbols: string[]
+): Promise<Record<string, StockLiveQuoteResult>> {
+  const cleanSymbols = Array.from(
+    new Set(symbols.map((s) => s.trim().toUpperCase()).filter(Boolean))
+  );
+  if (cleanSymbols.length === 0) return {};
+
+  const candidateToSymbol = new Map<string, string>();
+  const nasdaqTickers: string[] = [];
+
+  for (const sym of cleanSymbols) {
+    if (sym.includes('.') && !sym.startsWith('NASDAQ:')) continue;
+    const ticker = sym.startsWith('NASDAQ:') ? sym : `NASDAQ:${sym}`;
+    if (!candidateToSymbol.has(ticker)) {
+      candidateToSymbol.set(ticker, sym);
+      nasdaqTickers.push(ticker);
+    }
+  }
+
+  if (nasdaqTickers.length === 0) return {};
+
+  const out: Record<string, StockLiveQuoteResult> = {};
+  await fetchTradingViewScannerEndpoint(
+    'https://scanner.tradingview.com/america/scan',
+    nasdaqTickers,
+    candidateToSymbol,
+    'NASDAQ',
+    out,
+    getTodayISO(),
+    new Date().toISOString()
+  );
+  return out;
+}
+
+/**
  * Free, keyless, browser-CORS-enabled batch stock/ETF quotes from TradingView Global & Turkey Scanners.
  * Uses `Content-Type: text/plain` to avoid CORS preflight and fetches all symbols in parallel ~150ms requests.
  */
@@ -1133,6 +1171,19 @@ export async function fetchStockLiveQuotesBatch(
     if (missing.length > 0) {
       const globalQuotes = await fetchTradingViewBatchQuotes(missing);
       Object.assign(out, globalQuotes);
+    }
+    return out;
+  }
+
+  if (stockSource === 'nasdaq') {
+    // Prioritize NASDAQ US scanner for US/NASDAQ symbols,
+    // and resolve remaining NYSE/BIST/XETRA symbols via TradingView Global/Turkey fallback
+    const nasdaqFirst = await fetchNasdaqBatchQuotes(cleanSymbols);
+    Object.assign(out, nasdaqFirst);
+    const missing = cleanSymbols.filter((sym) => !out[sym]);
+    if (missing.length > 0) {
+      const fallbackQuotes = await fetchTradingViewBatchQuotes(missing);
+      Object.assign(out, fallbackQuotes);
     }
     return out;
   }

@@ -82,7 +82,7 @@ const SETTING_HELP: Record<HelpTopicId, HelpContent> = {
     paragraphs: [
       'Buradaki tüm kaynaklar tamamen ücretsizdir ve hiçbir API anahtarı veya üyelik gerektirmez. "Otomatik" seçiliyken bir kaynak geçici olarak yanıt vermezse uygulama otomatik olarak diğer ücretsiz kaynağa geçer.',
       'Kapalıçarşı & Türkiye Döviz/Altın: Döviz ve Altın/Gümüş için "Kapalıçarşı" seçtiğinizde canlı serbest piyasa döviz kurları ile Gram, Çeyrek, Yarım, Tam, Ata, 22/18/14 Ayar altın ve gümüş alış/satış fiyatları doğrudan yansır. Ayrıca TCMB, Truncgil Finans, ECB / Frankfurter, Gold-API, Currency API veya ExchangeRate-API seçebilirsiniz.',
-      'TC Borsa (BIST) & Global Hisse/ETF: "Borsa İstanbul · BIST" kaynağı THYAO, ASELS, GARAN, KCHOL, TUPRS ve BIST Altın/Gümüş BYF’leri için canlı TL borsa fiyatı sunar; TradingView Scanner, Tradegate Exchange veya Yahoo Finance da seçilebilir.',
+      'TC Borsa (BIST), NASDAQ & Global Hisse/ETF: "Borsa İstanbul · BIST" kaynağı THYAO, ASELS, GARAN, KCHOL, TUPRS ve BIST BYF’leri için canlı TL fiyat; "NASDAQ" kaynağı AAPL, MSFT, NVDA, TSLA, QQQ gibi ABD teknoloji hisseleri için canlı USD fiyat sunar. TradingView Scanner, Tradegate Exchange veya Yahoo Finance da seçilebilir.',
     ],
   },
   baseUnit: {
@@ -157,6 +157,8 @@ function getShortStockSourceName(id: StockDataSource | undefined): string {
   switch (id) {
     case 'bist':
       return 'Borsa İstanbul (BIST)';
+    case 'nasdaq':
+      return 'NASDAQ (ABD)';
     case 'tradingview':
       return 'TradingView';
     case 'tradegate':
@@ -834,8 +836,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {openTab === 'sources' && (
               <div className="px-4 pb-4 pt-3 border-t border-slate-200/70 dark:border-[#1F2A3E] space-y-3 bg-white/70 dark:bg-[#121824]">
-                {/* Quick Preset Bar: Türkiye Paketi (Kapalıçarşı + BIST) vs Global Otomatik */}
-                <div className="grid grid-cols-2 gap-2">
+                {/* Quick Preset Bar: TR Paketi, NASDAQ (ABD), Global Otomatik */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
                     id="btn-preset-tr-sources"
                     type="button"
@@ -856,6 +858,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }`}
                   >
                     TR Paketi: Kapalıçarşı + BIST
+                  </button>
+                  <button
+                    id="btn-preset-nasdaq-sources"
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        stockDataSource: 'nasdaq',
+                      })
+                    }
+                    className={`min-h-[38px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                      settings.stockDataSource === 'nasdaq'
+                        ? 'border-[#B88926] dark:border-[#D4A853] bg-[#B88926]/12 dark:bg-[#D4A853]/15 text-[#9E741D] dark:text-[#D4A853]'
+                        : 'border-slate-200 dark:border-[#263248] bg-slate-50 dark:bg-[#192132] text-slate-700 dark:text-[#CBD5E1] hover:border-[#B88926]/60 dark:hover:border-[#D4A853]/60'
+                    }`}
+                  >
+                    NASDAQ (ABD Hisse)
                   </button>
                   <button
                     id="btn-preset-global-sources"

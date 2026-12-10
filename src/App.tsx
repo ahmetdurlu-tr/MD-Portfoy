@@ -9,13 +9,16 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+import { ActiveSourcesFooterCard } from './components/ActiveSourcesFooterCard';
 import { AddInvestmentModal } from './components/AddInvestmentModal';
 import { AssetListRow } from './components/AssetListRow';
 import { BaseUnitSelector } from './components/BaseUnitSelector';
 import { HalfDonutChart } from './components/HalfDonutChart';
 import { LotDetailModal } from './components/LotDetailModal';
 import { MarketPricesView } from './components/MarketPricesView';
+import { Mini2048Card } from './components/Mini2048Card';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { ALL_PEOPLE_ID, PersonSwitcherBar } from './components/PersonSwitcherBar';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsModal, SettingsTabId } from './components/SettingsModal';
 import { VersionFooterButton } from './components/VersionFooterButton';
@@ -23,6 +26,8 @@ import {
   ASSET_CATALOG,
   BASE_UNITS,
   BENCHMARK_OPTIONS,
+  DEFAULT_PERSON_ID,
+  DEFAULT_PORTFOLIO_PERSON,
   DEFAULT_SETTINGS,
   SLICE_PALETTE,
   TROY_OZ_TO_GRAM,
@@ -33,6 +38,7 @@ import {
   clearAllPortfolioData,
   deleteAssetWithLots,
   deleteLot,
+  deleteMultipleAssetsWithLots,
   exportPortfolioBackup,
   getAllAssets,
   getAllLots,
@@ -65,7 +71,10 @@ import {
   CatalogAsset,
   LotRecord,
   MarketRatesSnapshot,
+  PersonIconId,
   PortfolioAssetRecord,
+  PortfolioPerson,
+  PortfolioPrivacyMode,
 } from './types/portfolio';
 import {
   formatBaseAmount,
@@ -101,7 +110,29 @@ const INITIAL_MARKET: MarketRatesSnapshot = {
 export default function App() {
   const [assets, setAssets] = useState<PortfolioAssetRecord[]>([]);
   const [lots, setLots] = useState<LotRecord[]>([]);
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    try {
+      const savedMode = window.localStorage.getItem('md_portfoy_privacy_mode');
+      const savedPin = window.localStorage.getItem('md_portfoy_privacy_pin') || undefined;
+      if (savedMode === 'pin' && savedPin && savedPin.length === 6) {
+        return {
+          ...DEFAULT_SETTINGS,
+          portfolioPrivacyMode: 'pin',
+          portfolioPrivacyPin: savedPin,
+        };
+      }
+      if (savedMode === 'none') {
+        return {
+          ...DEFAULT_SETTINGS,
+          portfolioPrivacyMode: 'none',
+          portfolioPrivacyPin: undefined,
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_SETTINGS;
+  });
   const [market, setMarket] = useState<MarketRatesSnapshot>(INITIAL_MARKET);
 
   const [dbReady, setDbReady] = useState(false);
@@ -148,6 +179,29 @@ export default function App() {
     }
     return 'metal';
   });
+  const [selectedPersonId, setSelectedPersonId] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem('md_portfoy_active_person_id');
+      if (saved && saved.trim()) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_PERSON_ID;
+  });
+  const [isPortfolioHidden, setIsPortfolioHidden] = useState<boolean>(() => {
+    try {
+      const savedMode = window.localStorage.getItem('md_portfoy_privacy_mode');
+      if (savedMode === 'pin') return true;
+      if (savedMode === 'none') {
+        return window.localStorage.getItem('md_portfoy_privacy_hidden') === '1';
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return false;
+  });
   const [loadingMarketStocks, setLoadingMarketStocks] = useState(false);
   const inFlightStockSymbolsRef = useRef<Set<string>>(new Set());
   const isBrowserOnline = useOnlineStatus();
@@ -175,6 +229,14 @@ export default function App() {
       // ignore storage errors
     }
   }, [watchlistCategoryTab]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('md_portfoy_active_person_id', selectedPersonId);
+    } catch {
+      // ignore storage errors
+    }
+  }, [selectedPersonId]);
 
   useEffect(() => {
     return () => {
@@ -244,15 +306,61 @@ export default function App() {
 
         if (!active) return;
 
+        let resolvedPrivacyMode: PortfolioPrivacyMode =
+          storedSettings.portfolioPrivacyMode === 'pin' &&
+          storedSettings.portfolioPrivacyPin?.length === 6
+            ? 'pin'
+            : storedSettings.portfolioPrivacyMode === 'none'
+            ? 'none'
+            : 'unset';
+        let resolvedPrivacyPin =
+          resolvedPrivacyMode === 'pin' ? storedSettings.portfolioPrivacyPin : undefined;
+
+        try {
+          if (resolvedPrivacyMode === 'unset') {
+            const lsMode = window.localStorage.getItem('md_portfoy_privacy_mode');
+            const lsPin = window.localStorage.getItem('md_portfoy_privacy_pin') || '';
+            if (lsMode === 'pin' && lsPin.length === 6) {
+              resolvedPrivacyMode = 'pin';
+              resolvedPrivacyPin = lsPin;
+            } else if (lsMode === 'none') {
+              resolvedPrivacyMode = 'none';
+            }
+          }
+          window.localStorage.setItem('md_portfoy_privacy_mode', resolvedPrivacyMode);
+          if (resolvedPrivacyMode === 'pin' && resolvedPrivacyPin) {
+            window.localStorage.setItem('md_portfoy_privacy_pin', resolvedPrivacyPin);
+          } else {
+            window.localStorage.removeItem('md_portfoy_privacy_pin');
+          }
+        } catch {
+          // ignore storage errors
+        }
+
         const hydratedSettings: AppSettings = {
           ...storedSettings,
           activeBaseUnit: storedSettings.defaultBaseUnit || DEFAULT_SETTINGS.defaultBaseUnit,
+          portfolioPrivacyMode: resolvedPrivacyMode,
+          portfolioPrivacyPin: resolvedPrivacyPin,
         };
 
         setAssets(storedAssets);
         setLots(storedLots);
         setSettings(hydratedSettings);
         setMarket(cachedMarket);
+
+        if (resolvedPrivacyMode === 'pin') {
+          setIsPortfolioHidden(true);
+        } else if (resolvedPrivacyMode === 'none') {
+          try {
+            setIsPortfolioHidden(window.localStorage.getItem('md_portfoy_privacy_hidden') === '1');
+          } catch {
+            setIsPortfolioHidden(false);
+          }
+        } else {
+          setIsPortfolioHidden(false);
+        }
+
         setDbReady(true);
 
         // Silent background market & CPI refresh (no spinner, no toast, no page reload)
@@ -892,12 +1000,212 @@ export default function App() {
     [settings]
   );
 
+  const portfolioPeople = useMemo<PortfolioPerson[]>(
+    () =>
+      settings.portfolioPeople && settings.portfolioPeople.length > 0
+        ? settings.portfolioPeople
+        : [DEFAULT_PORTFOLIO_PERSON],
+    [settings.portfolioPeople]
+  );
+
+  const effectiveSelectedPersonId = useMemo(() => {
+    if (selectedPersonId === ALL_PEOPLE_ID && portfolioPeople.length > 1) {
+      return ALL_PEOPLE_ID;
+    }
+    if (portfolioPeople.some((p) => p.id === selectedPersonId)) {
+      return selectedPersonId;
+    }
+    return portfolioPeople[0]?.id || DEFAULT_PERSON_ID;
+  }, [selectedPersonId, portfolioPeople]);
+
+  const personNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of portfolioPeople) {
+      map.set(p.id, p.name);
+    }
+    if (!map.has(DEFAULT_PERSON_ID) && portfolioPeople[0]) {
+      map.set(DEFAULT_PERSON_ID, portfolioPeople[0].name);
+    }
+    return map;
+  }, [portfolioPeople]);
+
+  const activePersonObj = useMemo(
+    () => portfolioPeople.find((p) => p.id === effectiveSelectedPersonId) || null,
+    [portfolioPeople, effectiveSelectedPersonId]
+  );
+
+  const handleAddPerson = useCallback(
+    async (rawName: string, icon: PersonIconId) => {
+      const name = rawName.trim();
+      if (!name) return;
+      const newPerson: PortfolioPerson = {
+        id: generateId('person'),
+        name,
+        icon,
+        createdAt: new Date().toISOString(),
+      };
+      const next: AppSettings = {
+        ...settings,
+        portfolioPeople: [...portfolioPeople, newPerson],
+      };
+      setSettings(next);
+      await saveAppSettings(next);
+      setSelectedPersonId(newPerson.id);
+      setSelectedDetailAssetId(null);
+      showToast(`${name} portföyü eklendi.`);
+    },
+    [portfolioPeople, settings, showToast]
+  );
+
+  const handleUpdatePerson = useCallback(
+    async (personId: string, rawName: string, icon: PersonIconId) => {
+      const name = rawName.trim();
+      if (!name) return;
+      const nextPeople = portfolioPeople.map((p) =>
+        p.id === personId ? { ...p, name, icon } : p
+      );
+      const next: AppSettings = {
+        ...settings,
+        portfolioPeople: nextPeople,
+      };
+      setSettings(next);
+      await saveAppSettings(next);
+      showToast(`"${name}" güncellendi.`);
+    },
+    [portfolioPeople, settings, showToast]
+  );
+
+  const privacyMode: PortfolioPrivacyMode = useMemo(() => {
+    if (
+      settings.portfolioPrivacyMode === 'pin' &&
+      settings.portfolioPrivacyPin &&
+      settings.portfolioPrivacyPin.length === 6
+    ) {
+      return 'pin';
+    }
+    if (settings.portfolioPrivacyMode === 'none') {
+      return 'none';
+    }
+    return 'unset';
+  }, [settings.portfolioPrivacyMode, settings.portfolioPrivacyPin]);
+
+  const handleSetPortfolioHidden = useCallback((hidden: boolean) => {
+    setIsPortfolioHidden(hidden);
+    if (hidden) {
+      setSelectedDetailAssetId(null);
+      setHoveredAssetId(null);
+    }
+    try {
+      window.localStorage.setItem('md_portfoy_privacy_hidden', hidden ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const settingsRef = useRef<AppSettings>(settings);
+  settingsRef.current = settings;
+
+  const handleSetPrivacyPin = useCallback(
+    async (pin: string, shouldHide: boolean) => {
+      const cleanPin = pin.replace(/\D/g, '').slice(0, 6);
+      if (cleanPin.length !== 6) return;
+      const next: AppSettings = {
+        ...settingsRef.current,
+        portfolioPrivacyMode: 'pin',
+        portfolioPrivacyPin: cleanPin,
+      };
+      settingsRef.current = next;
+      setSettings(next);
+      try {
+        window.localStorage.setItem('md_portfoy_privacy_mode', 'pin');
+        window.localStorage.setItem('md_portfoy_privacy_pin', cleanPin);
+      } catch {
+        // ignore storage errors
+      }
+      await saveAppSettings(next);
+      if (shouldHide) {
+        handleSetPortfolioHidden(true);
+        showToast('6 haneli şifre kaydedildi · Açmak için göz ikonuna dokunun.');
+      } else {
+        showToast('6 haneli şifre güncellendi.');
+      }
+    },
+    [handleSetPortfolioHidden, showToast]
+  );
+
+  const handleSetPrivacyPasswordless = useCallback(
+    async (shouldHide: boolean) => {
+      const next: AppSettings = {
+        ...settingsRef.current,
+        portfolioPrivacyMode: 'none',
+        portfolioPrivacyPin: undefined,
+      };
+      settingsRef.current = next;
+      setSettings(next);
+      try {
+        window.localStorage.setItem('md_portfoy_privacy_mode', 'none');
+        window.localStorage.removeItem('md_portfoy_privacy_pin');
+      } catch {
+        // ignore storage errors
+      }
+      await saveAppSettings(next);
+      handleSetPortfolioHidden(shouldHide);
+      showToast(
+        shouldHide
+          ? 'Şifresiz gizlilik modu aktif.'
+          : 'Şifre kaldırıldı · Şifresiz mod aktif.'
+      );
+    },
+    [handleSetPortfolioHidden, showToast]
+  );
+
+  const handleDeletePerson = useCallback(
+    async (personId: string) => {
+      if (portfolioPeople.length <= 1) return;
+      const targetPerson = portfolioPeople.find((p) => p.id === personId);
+      const nextPeople = portfolioPeople.filter((p) => p.id !== personId);
+      const assetsToRemove = assets
+        .filter((a) => (a.personId || DEFAULT_PERSON_ID) === personId)
+        .map((a) => a.id);
+      const removeSet = new Set(assetsToRemove);
+
+      if (assetsToRemove.length > 0) {
+        await deleteMultipleAssetsWithLots(assetsToRemove);
+        setAssets((prev) => prev.filter((a) => !removeSet.has(a.id)));
+        setLots((prev) => prev.filter((l) => !removeSet.has(l.assetId)));
+        if (selectedDetailAssetId && removeSet.has(selectedDetailAssetId)) {
+          setSelectedDetailAssetId(null);
+        }
+      }
+
+      const next: AppSettings = {
+        ...settings,
+        portfolioPeople: nextPeople,
+      };
+      setSettings(next);
+      await saveAppSettings(next);
+
+      if (
+        selectedPersonId === personId ||
+        (selectedPersonId === ALL_PEOPLE_ID && nextPeople.length <= 1)
+      ) {
+        setSelectedPersonId(nextPeople[0]?.id || DEFAULT_PERSON_ID);
+      }
+
+      if (targetPerson) {
+        showToast(`${targetPerson.name} portföyü silindi.`);
+      }
+    },
+    [assets, portfolioPeople, selectedDetailAssetId, selectedPersonId, settings, showToast]
+  );
+
   // Add or edit lot (persisted atomically in IndexedDB)
   const handleSaveLot = useCallback(
     async (payload: {
       catalogAsset: CatalogAsset;
       existingAssetId?: string;
       editingLotId?: string;
+      personId?: string;
       quantity: number;
       purchaseDate: string;
       purchasePrice: number;
@@ -908,27 +1216,37 @@ export default function App() {
       manualPriceNative?: number | null;
     }) => {
       const now = new Date().toISOString();
+      const targetPersonId =
+        payload.personId ||
+        (effectiveSelectedPersonId !== ALL_PEOPLE_ID
+          ? effectiveSelectedPersonId
+          : portfolioPeople[0]?.id || DEFAULT_PERSON_ID);
 
       let targetAsset =
         (payload.existingAssetId && assets.find((a) => a.id === payload.existingAssetId)) ||
         assets.find(
           (a) =>
-            a.catalogId === payload.catalogAsset.id ||
-            (a.symbol.toUpperCase() === payload.catalogAsset.symbol.toUpperCase() &&
-              a.category === payload.catalogAsset.category)
+            (a.personId || DEFAULT_PERSON_ID) === targetPersonId &&
+            (a.catalogId === payload.catalogAsset.id ||
+              (a.symbol.toUpperCase() === payload.catalogAsset.symbol.toUpperCase() &&
+                a.category === payload.catalogAsset.category))
         );
 
       let nextAssets = assets;
       let isNewAsset = false;
 
       if (!targetAsset) {
-        const usedColors = new Set(assets.map((a) => a.color));
+        const personAssets = assets.filter(
+          (a) => (a.personId || DEFAULT_PERSON_ID) === targetPersonId
+        );
+        const usedColors = new Set(personAssets.map((a) => a.color));
         const nextColor =
           SLICE_PALETTE.find((c) => !usedColors.has(c)) ||
-          SLICE_PALETTE[assets.length % SLICE_PALETTE.length];
+          SLICE_PALETTE[personAssets.length % SLICE_PALETTE.length];
 
         targetAsset = {
           id: generateId('asset'),
+          personId: targetPersonId,
           catalogId: payload.catalogAsset.id,
           symbol: payload.catalogAsset.symbol,
           name: payload.catalogAsset.name,
@@ -1005,7 +1323,9 @@ export default function App() {
     },
     [
       assets,
+      effectiveSelectedPersonId,
       lots,
+      portfolioPeople,
       settings.fxDataSource,
       settings.metalDataSource,
       settings.stockDataSource,
@@ -1117,10 +1437,43 @@ export default function App() {
     setSelectedDetailAssetId(null);
   }, []);
 
+  const assetCountByPerson = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const p of portfolioPeople) {
+      counts[p.id] = 0;
+    }
+    const fallbackPersonId = portfolioPeople[0]?.id || DEFAULT_PERSON_ID;
+    for (const a of assets) {
+      const pid = a.personId || DEFAULT_PERSON_ID;
+      const key = counts[pid] !== undefined ? pid : fallbackPersonId;
+      counts[key] = (counts[key] || 0) + 1;
+    }
+    return counts;
+  }, [assets, portfolioPeople]);
+
+  const filteredAssets = useMemo(() => {
+    if (effectiveSelectedPersonId === ALL_PEOPLE_ID) return assets;
+    const isPrimary = effectiveSelectedPersonId === (portfolioPeople[0]?.id || DEFAULT_PERSON_ID);
+    const validIds = new Set(portfolioPeople.map((p) => p.id));
+    return assets.filter((a) => {
+      const pid = a.personId || DEFAULT_PERSON_ID;
+      if (pid === effectiveSelectedPersonId) return true;
+      // Map orphaned/legacy personIds to the primary person so no asset ever disappears
+      if (isPrimary && !validIds.has(pid)) return true;
+      return false;
+    });
+  }, [assets, effectiveSelectedPersonId, portfolioPeople]);
+
+  const filteredLots = useMemo(() => {
+    if (effectiveSelectedPersonId === ALL_PEOPLE_ID) return lots;
+    const allowedAssetIds = new Set(filteredAssets.map((a) => a.id));
+    return lots.filter((l) => allowedAssetIds.has(l.assetId));
+  }, [effectiveSelectedPersonId, filteredAssets, lots]);
+
   // Centralized USD-normalized portfolio metrics with automatic self-check
   const summary = useMemo(
-    () => calculatePortfolioMetrics(assets, lots, market, settings),
-    [assets, lots, market, settings]
+    () => calculatePortfolioMetrics(filteredAssets, filteredLots, market, settings),
+    [filteredAssets, filteredLots, market, settings]
   );
 
   const selectedDetailValuation = useMemo(
@@ -1204,7 +1557,7 @@ export default function App() {
   }, [summary.assets]);
 
   const purchaseDateRangeLabel = useMemo(() => {
-    const dates = lots
+    const dates = filteredLots
       .map((l) => l.purchaseDate)
       .filter(Boolean)
       .sort((a, b) => a.localeCompare(b));
@@ -1214,7 +1567,7 @@ export default function App() {
     return first === last
       ? formatDateTR(first)
       : `${formatDateTR(first)} – ${formatDateTR(last)}`;
-  }, [lots]);
+  }, [filteredLots]);
 
   return (
     <div
@@ -1504,6 +1857,8 @@ export default function App() {
             mode="markets"
             market={market}
             activeBaseUnit={settings.activeBaseUnit}
+            fxDataSource={settings.fxDataSource}
+            metalDataSource={settings.metalDataSource}
             stockDataSource={settings.stockDataSource}
             watchedAssetIds={settings.watchedAssetIds || []}
             customWatchedStocks={settings.customWatchedStocks || []}
@@ -1514,12 +1869,15 @@ export default function App() {
             onUnwatch={handleUnwatch}
             onAddCustomStockAndWatch={handleAddCustomStockAndWatch}
             onRequestStockQuotes={handleRequestStockQuotes}
+            onOpenSources={() => openSettingsModal('sources')}
           />
         ) : activeView === 'watchlist' ? (
           <MarketPricesView
             mode="watchlist"
             market={market}
             activeBaseUnit={settings.activeBaseUnit}
+            fxDataSource={settings.fxDataSource}
+            metalDataSource={settings.metalDataSource}
             stockDataSource={settings.stockDataSource}
             watchedAssetIds={settings.watchedAssetIds || []}
             customWatchedStocks={settings.customWatchedStocks || []}
@@ -1534,9 +1892,36 @@ export default function App() {
               setMarketCategoryTab(tab);
               setActiveView('markets');
             }}
+            onOpenSources={() => openSettingsModal('sources')}
           />
         ) : (
           <>
+            {/* Multi-Person Portfolio Switcher & Privacy Lock */}
+            <PersonSwitcherBar
+              people={portfolioPeople}
+              selectedPersonId={effectiveSelectedPersonId}
+              assetCountByPerson={assetCountByPerson}
+              totalAssetCount={assets.length}
+              privacyMode={privacyMode}
+              privacyPin={settings.portfolioPrivacyPin}
+              isPortfolioHidden={isPortfolioHidden}
+              onSelectPerson={(pid) => {
+                setSelectedPersonId(pid);
+                setSelectedDetailAssetId(null);
+                setHoveredAssetId(null);
+              }}
+              onAddPerson={handleAddPerson}
+              onUpdatePerson={handleUpdatePerson}
+              onDeletePerson={handleDeletePerson}
+              onSetPrivacyPin={handleSetPrivacyPin}
+              onSetPrivacyPasswordless={handleSetPrivacyPasswordless}
+              onSetPortfolioHidden={handleSetPortfolioHidden}
+            />
+
+            {isPortfolioHidden ? (
+              <Mini2048Card />
+            ) : (
+              <>
             {/* TOP PANEL: Varlık Cinsi Selector + Half-Donut Chart + Collapsible Summary */}
             <section
               id="portfolio-summary"
@@ -2156,7 +2541,9 @@ export default function App() {
               className="rounded-2xl bg-white dark:bg-[#121824] border border-slate-200/80 dark:border-[#1F293B] px-6 py-12 text-center"
             >
               <p className="text-sm sm:text-base font-medium text-slate-700 dark:text-[#CBD5E1]">
-                Portföyünüzde henüz kayıtlı varlık bulunmuyor.
+                {portfolioPeople.length > 1 && activePersonObj
+                  ? `${activePersonObj.name} için henüz kayıtlı varlık bulunmuyor.`
+                  : 'Portföyünüzde henüz kayıtlı varlık bulunmuyor.'}
               </p>
               <p className="mt-1.5 text-xs sm:text-sm text-slate-500 dark:text-[#8494AB] max-w-md mx-auto">
                 Döviz, altın, gümüş veya hisse/ETF eklemek için sağ alttaki{' '}
@@ -2183,6 +2570,11 @@ export default function App() {
                     benchmarkDiffLabel={benchmarkDiffLabel}
                     benchmarkShortName={benchmarkShortName}
                     isHighlighted={hoveredAssetId === valuation.asset.id}
+                    ownerName={
+                      effectiveSelectedPersonId === ALL_PEOPLE_ID && portfolioPeople.length > 1
+                        ? personNameById.get(valuation.asset.personId || DEFAULT_PERSON_ID)
+                        : undefined
+                    }
                     onHover={setHoveredAssetId}
                     onOpenDetails={(assetId) => setSelectedDetailAssetId(assetId)}
                     onUpdateAsset={(assetId) => {
@@ -2204,14 +2596,24 @@ export default function App() {
             </div>
           )}
         </section>
+              </>
+            )}
+
+        <ActiveSourcesFooterCard
+          fxDataSource={settings.fxDataSource}
+          metalDataSource={settings.metalDataSource}
+          stockDataSource={settings.stockDataSource}
+          liveSourceSummary={market.source}
+          onOpenSources={() => openSettingsModal('sources')}
+        />
 
         <VersionFooterButton />
           </>
         )}
       </main>
 
-      {/* Fixed Bottom-Right "+" FAB Button (shown on Varlıklarım portfolio page) */}
-      {activeView === 'portfolio' && (
+      {/* Fixed Bottom-Right "+" FAB Button (shown on Varlıklarım portfolio page when visible) */}
+      {activeView === 'portfolio' && !isPortfolioHidden && (
         <button
           id="btn-add-asset"
           type="button"
@@ -2236,6 +2638,11 @@ export default function App() {
         inflationRates={market.inflationRates}
         settings={settings}
         showInflation={settings.showInflation}
+        ownerName={
+          selectedDetailValuation && portfolioPeople.length > 1
+            ? personNameById.get(selectedDetailValuation.asset.personId || DEFAULT_PERSON_ID)
+            : undefined
+        }
         onClose={() => setSelectedDetailAssetId(null)}
         onEditLot={(asset, lot) => {
           setPreselectedAsset(null);
@@ -2255,6 +2662,12 @@ export default function App() {
         market={market}
         preselectedAsset={preselectedAsset}
         editingLot={editingLotTarget}
+        people={portfolioPeople}
+        defaultPersonId={
+          effectiveSelectedPersonId === ALL_PEOPLE_ID
+            ? portfolioPeople[0]?.id || DEFAULT_PERSON_ID
+            : effectiveSelectedPersonId
+        }
         onSaveLot={handleSaveLot}
         onSaveManualPrice={handleSaveManualPrice}
       />

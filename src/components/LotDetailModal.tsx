@@ -42,6 +42,7 @@ interface LotDetailModalProps {
   inflationRates?: Record<InflationCurrency, Record<number, number>>;
   settings: AppSettings;
   showInflation: boolean;
+  ownerName?: string;
   onClose: () => void;
   onEditLot: (asset: PortfolioAssetRecord, lot: LotRecord) => void;
   onDeleteLot: (lotId: string, assetId: string) => void;
@@ -55,12 +56,14 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
   inflationRates,
   settings,
   showInflation,
+  ownerName,
   onClose,
   onEditLot,
   onDeleteLot,
 }) => {
   const [confirmDeleteLotId, setConfirmDeleteLotId] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [expandedLotIds, setExpandedLotIds] = useState<Record<string, boolean>>({});
   const [grandTotalOpen, setGrandTotalOpen] = useState(false);
   const scrollBodyRef = useRef<HTMLDivElement>(null);
   const grandTotalRef = useRef<HTMLDivElement>(null);
@@ -79,6 +82,19 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
   useEffect(() => {
     setGrandTotalUnit(defaultGrandTotalUnit);
   }, [defaultGrandTotalUnit, valuation?.asset.id]);
+
+  // Reset all lot detail panels to collapsed whenever opening a different asset
+  useEffect(() => {
+    setExpandedLotIds({});
+    setConfirmDeleteLotId(null);
+  }, [valuation?.asset.id]);
+
+  const toggleLotExpanded = (lotId: string) => {
+    setExpandedLotIds((prev) => ({
+      ...prev,
+      [lotId]: !prev[lotId],
+    }));
+  };
 
   useEffect(() => {
     if (!grandTotalOpen) return;
@@ -104,11 +120,7 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
 
   const orderedLots = useMemo(() => {
     if (!valuation) return [];
-    const baseChrono = valuation.lots.map((lv, idx) => ({
-      ...lv,
-      orderIndex: idx + 1,
-    }));
-    return sortOrder === 'asc' ? baseChrono : [...baseChrono].reverse();
+    return sortOrder === 'asc' ? valuation.lots : [...valuation.lots].reverse();
   }, [valuation, sortOrder]);
 
   const grandTotalMetrics = useMemo(() => {
@@ -228,6 +240,14 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
               </h2>
               <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-[#8494AB] font-num">
                 <span>{asset.symbol}</span>
+                {ownerName && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-sans font-semibold text-[#9E741D] dark:text-[#D4A853]">
+                      {ownerName}
+                    </span>
+                  </>
+                )}
                 <span aria-hidden="true">·</span>
                 <span>Pay {formatSharePercent(valuation.sharePct)}</span>
                 <span aria-hidden="true">·</span>
@@ -256,16 +276,41 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
             </span>
           </div>
 
-          {orderedLots.length > 1 && (
+          {orderedLots.length > 0 && (
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
-                className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-[#243046] bg-white dark:bg-[#141B29] text-xs font-medium text-slate-600 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-[#1D273B] whitespace-nowrap cursor-pointer"
-              >
-                <ArrowUpDown className="w-3.5 h-3.5" />
-                <span>{sortOrder === 'asc' ? 'Eskiden Yeniye' : 'Yeniden Eskiye'}</span>
-              </button>
+              {orderedLots.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allExpanded = orderedLots.every((lv) => Boolean(expandedLotIds[lv.lot.id]));
+                    if (allExpanded) {
+                      setExpandedLotIds({});
+                    } else {
+                      const next: Record<string, boolean> = {};
+                      for (const lv of orderedLots) next[lv.lot.id] = true;
+                      setExpandedLotIds(next);
+                    }
+                  }}
+                  className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-[#243046] bg-white dark:bg-[#141B29] text-xs font-medium text-slate-600 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-[#1D273B] whitespace-nowrap cursor-pointer"
+                >
+                  <span>
+                    {orderedLots.every((lv) => Boolean(expandedLotIds[lv.lot.id]))
+                      ? 'Tümünü Kapat'
+                      : 'Tümünü Aç'}
+                  </span>
+                </button>
+              )}
+
+              {orderedLots.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-[#243046] bg-white dark:bg-[#141B29] text-xs font-medium text-slate-600 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-[#1D273B] whitespace-nowrap cursor-pointer"
+                >
+                  <ArrowUpDown className="w-3.5 h-3.5" />
+                  <span>{sortOrder === 'asc' ? 'Eskiden Yeniye' : 'Yeniden Eskiye'}</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -276,37 +321,118 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
           className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 space-y-3"
         >
           <div className="text-xs font-medium text-slate-500 dark:text-[#8494AB]">
-            Parçalı Alım Geçmişi ({orderedLots.length} kayıt · tarih sırasıyla)
+            Parçalı Alım Geçmişi ({orderedLots.length} kayıt · detaylar için dokunun)
           </div>
 
           {orderedLots.map((lv) => {
             const { lot } = lv;
             const isConfirming = confirmDeleteLotId === lot.id;
+            const isExpanded = Boolean(expandedLotIds[lot.id]);
+
+            const buyCurrency = (lot.purchaseCurrency || 'USD').toUpperCase();
+            const isSameCurCash =
+              asset.category === 'currency' && buyCurrency === asset.symbol.toUpperCase();
+            const effectivePrice = isSameCurCash ? 1 : lot.purchasePrice;
+            const originalTotalSpend =
+              lot.quantity * effectivePrice + (lot.commission || 0);
+
+            const usePurchaseCurrency = METAL_BASE_UNITS.has(baseUnit);
+            const buyCurPerUsdNow = getSafeRatePerUsd(buyCurrency, marketRates);
+            const currentValueInBuyCur = lv.currentValueUsd * buyCurPerUsdNow;
+            const profitLossInBuyCur = currentValueInBuyCur - originalTotalSpend;
+
+            const inflFactor =
+              lv.cumulativeInflationFactor > 0 ? lv.cumulativeInflationFactor : 1;
+            const realValueInBuyCur = currentValueInBuyCur / inflFactor;
+            const inflationLossInBuyCur = realValueInBuyCur - currentValueInBuyCur;
+            const realProfitLossInBuyCur = realValueInBuyCur - originalTotalSpend;
+
+            const displayBuyCostText = usePurchaseCurrency
+              ? formatCurrencyAmount(originalTotalSpend, buyCurrency)
+              : formatBaseAmount(lv.costInBase, baseUnit);
+
+            const displayCurrentCostText = usePurchaseCurrency
+              ? formatCurrencyAmount(currentValueInBuyCur, buyCurrency)
+              : formatBaseAmount(lv.currentValueInBase, baseUnit);
+
+            const displayProfitLossValue = usePurchaseCurrency
+              ? profitLossInBuyCur
+              : lv.profitLossInBase;
+
+            const displayProfitLossText = usePurchaseCurrency
+              ? formatSignedCurrencyAmount(profitLossInBuyCur, buyCurrency)
+              : formatSignedBaseAmount(lv.profitLossInBase, baseUnit);
+
+            const displayInflationLossValue = usePurchaseCurrency
+              ? inflationLossInBuyCur
+              : lv.inflationLossInBase;
+
+            const displayInflationLossText = usePurchaseCurrency
+              ? formatSignedCurrencyAmount(inflationLossInBuyCur, buyCurrency)
+              : formatSignedBaseAmount(lv.inflationLossInBase, baseUnit);
+
+            const displayRealValueText = usePurchaseCurrency
+              ? formatCurrencyAmount(realValueInBuyCur, buyCurrency)
+              : formatBaseAmount(lv.realValueInBase, baseUnit);
+
+            const displayRealPLValue = usePurchaseCurrency
+              ? realProfitLossInBuyCur
+              : lv.realProfitLossInBase;
+
+            const displayRealPLText = usePurchaseCurrency
+              ? formatSignedCurrencyAmount(realProfitLossInBuyCur, buyCurrency)
+              : formatSignedBaseAmount(lv.realProfitLossInBase, baseUnit);
+
+            const showOriginalInParens =
+              !usePurchaseCurrency &&
+              buyCurrency !== baseUnit.toUpperCase() &&
+              Number.isFinite(originalTotalSpend) &&
+              originalTotalSpend > 0;
+
+            const isDisplayPLPositive = displayProfitLossValue >= 0;
+            const isDisplayRealPLPositive = displayRealPLValue >= 0;
+            const formattedCumInflPct = lv.cumulativeInflationPct.toLocaleString('tr-TR', {
+              minimumFractionDigits: 1,
+              maximumFractionDigits: 1,
+            });
 
             return (
               <div
                 key={lot.id}
                 id={`lot-row-${lot.id}`}
-                className={`rounded-xl border bg-white dark:bg-[#141C2B] p-3.5 sm:p-4 space-y-2.5 ${getPerformanceCardTint(
+                className={`rounded-xl border bg-white dark:bg-[#141C2B] overflow-hidden transition-colors ${getPerformanceCardTint(
                   lv.profitLossInBase
                 )}`}
               >
-                {/* Lot Row Top: Order & Date & Quantity + Edit/Delete */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="space-y-0.5">
+                {/* Collapsible Lot Header — Starts Collapsed, Click to Expand Details */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={isExpanded}
+                  aria-controls={`lot-details-panel-${lot.id}`}
+                  onClick={() => toggleLotExpanded(lot.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      toggleLotExpanded(lot.id);
+                    }
+                  }}
+                  className="p-3.5 sm:p-4 flex items-center justify-between gap-2 hover:bg-slate-50/70 dark:hover:bg-[#192336]/70 transition-colors cursor-pointer select-none"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span className="text-xs font-semibold text-slate-500 dark:text-[#8494AB]">
-                        {lv.orderIndex}. Alım
-                      </span>
-                      <span aria-hidden="true" className="text-slate-300 dark:text-[#334155]">
-                        ·
-                      </span>
                       <span className="font-num text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
                         {formatDateTR(lot.purchaseDate)}
                       </span>
                       <span className="text-xs text-slate-400 dark:text-[#64748B]">
                         ({lv.holdingDays} gün)
                       </span>
+                      {lv.costAnomalyWarning && (
+                        <AlertTriangle
+                          className="w-3.5 h-3.5 text-amber-500 inline shrink-0"
+                          aria-label="Alış fiyatı uyarısı"
+                        />
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-[#CBD5E1] font-num">
@@ -319,32 +445,31 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
                       <span className="whitespace-nowrap">
                         Alış: {formatCurrencyAmount(lot.purchasePrice, lot.purchaseCurrency)}
                       </span>
-                      {lot.commission > 0 && (
-                        <>
-                          <span aria-hidden="true" className="text-slate-300 dark:text-[#334155]">
-                            ·
-                          </span>
-                          <span className="whitespace-nowrap">
-                            Komisyon: {formatCurrencyAmount(lot.commission, lot.purchaseCurrency)}
-                          </span>
-                        </>
-                      )}
+                      <span aria-hidden="true" className="text-slate-300 dark:text-[#334155]">
+                        ·
+                      </span>
+                      <span
+                        className={`font-semibold whitespace-nowrap ${
+                          isDisplayPLPositive
+                            ? 'text-[#0D9466] dark:text-[#10B981]'
+                            : 'text-[#DC2626] dark:text-[#EF4444]'
+                        }`}
+                      >
+                        {displayProfitLossText}
+                      </span>
                     </div>
-
-                    {lot.note && (
-                      <div className="text-xs text-slate-500 dark:text-[#8494AB]">
-                        Not: {lot.note}
-                      </div>
-                    )}
                   </div>
 
-                  {/* Edit / Delete Buttons */}
-                  <div className="flex items-center gap-1 shrink-0">
+                  {/* Edit / Delete + Expand Chevron */}
+                  <div
+                    className="flex items-center gap-1 shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <button
                       type="button"
                       onClick={() => onEditLot(asset, lot)}
                       aria-label="Alım kaydını düzenle"
-                      className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-[#233047] cursor-pointer"
+                      className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-[#233047] cursor-pointer"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
@@ -354,7 +479,7 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
                         type="button"
                         onClick={() => setConfirmDeleteLotId(lot.id)}
                         aria-label="Alım kaydını sil"
-                        className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-slate-400 hover:text-[#DC2626] dark:hover:text-[#EF4444] hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                        className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-slate-400 hover:text-[#DC2626] dark:hover:text-[#EF4444] hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -370,195 +495,150 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
                         Sil
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => toggleLotExpanded(lot.id)}
+                      aria-label={isExpanded ? 'Detayları gizle' : 'Detayları aç'}
+                      className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded-lg text-slate-500 dark:text-[#8494AB] cursor-pointer"
+                    >
+                      <ChevronDown
+                        className={`w-4 h-4 transition-transform duration-150 ${
+                          isExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
                   </div>
                 </div>
 
-                {/* Lot Metrics Breakdown: Cost -> Current Value -> P/L -> Benchmark -> Inflation */}
-                <div className="pt-2.5 border-t border-slate-200/70 dark:border-[#243046] space-y-1.5 text-xs">
-                  {lv.costAnomalyWarning && (
-                    <div className="mb-2 flex items-start justify-between gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 px-2.5 py-2 text-[11px] text-amber-800 dark:text-amber-300">
-                      <span className="inline-flex items-start gap-1.5">
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                        <span>{lv.costAnomalyWarning}</span>
+                {/* Expandable Lot Details Panel */}
+                {isExpanded && (
+                  <div
+                    id={`lot-details-panel-${lot.id}`}
+                    className="px-3.5 sm:px-4 pb-3.5 sm:pb-4 pt-2.5 border-t border-slate-200/70 dark:border-[#243046] space-y-1.5 text-xs"
+                  >
+                    {(lot.commission > 0 || lot.note) && (
+                      <div className="pb-1.5 mb-1 border-b border-slate-200/50 dark:border-[#1F2A3E] space-y-1 text-xs text-slate-500 dark:text-[#8494AB]">
+                        {lot.commission > 0 && (
+                          <div className="font-num">
+                            Komisyon: {formatCurrencyAmount(lot.commission, lot.purchaseCurrency)}
+                          </div>
+                        )}
+                        {lot.note && <div>Not: {lot.note}</div>}
+                      </div>
+                    )}
+
+                    {lv.costAnomalyWarning && (
+                      <div className="mb-2 flex items-start justify-between gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 px-2.5 py-2 text-[11px] text-amber-800 dark:text-amber-300">
+                        <span className="inline-flex items-start gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>{lv.costAnomalyWarning}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onEditLot(asset, lot)}
+                          className="shrink-0 font-semibold underline cursor-pointer"
+                        >
+                          Düzenle
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Row 1: Alım Maliyeti (alış tarihiyle) */}
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                      <span className="text-slate-500 dark:text-[#8494AB]">
+                        Alım Maliyeti{' '}
+                        <span className="font-num text-[11px] text-slate-400 dark:text-[#64748B]">
+                          ({formatDateTR(lot.purchaseDate)})
+                        </span>
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => onEditLot(asset, lot)}
-                        className="shrink-0 font-semibold underline cursor-pointer"
-                      >
-                        Düzenle
-                      </button>
+                      <span className="font-num font-medium text-slate-800 dark:text-[#CBD5E1] flex flex-wrap items-baseline justify-end gap-x-1.5">
+                        <span className="whitespace-nowrap">{displayBuyCostText}</span>
+                        {showOriginalInParens && (
+                          <span className="text-[11px] text-slate-400 dark:text-[#64748B] whitespace-nowrap">
+                            ({formatCurrencyAmount(originalTotalSpend, buyCurrency)})
+                          </span>
+                        )}
+                      </span>
                     </div>
-                  )}
 
-                  {/* Rows 1-6: Alım Maliyeti, Güncel Maliyet, Kâr/Zarar, Enflasyon:, Gerçek Değer (Alım Gücü), Reel K/Z */}
-                  {(() => {
-                    const buyCurrency = (lot.purchaseCurrency || 'USD').toUpperCase();
-                    const isSameCurCash =
-                      asset.category === 'currency' && buyCurrency === asset.symbol.toUpperCase();
-                    const effectivePrice = isSameCurCash ? 1 : lot.purchasePrice;
-                    const originalTotalSpend =
-                      lot.quantity * effectivePrice + (lot.commission || 0);
+                    {/* Row 2: Güncel Maliyet (güncel tarihle) */}
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                      <span className="text-slate-500 dark:text-[#8494AB]">
+                        Güncel Maliyet{' '}
+                        <span className="font-num text-[11px] text-slate-400 dark:text-[#64748B]">
+                          ({formatDateTR(marketEffectiveDate)})
+                        </span>
+                      </span>
+                      <span className="font-num font-semibold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
+                        {displayCurrentCostText}
+                      </span>
+                    </div>
 
-                    const usePurchaseCurrency = METAL_BASE_UNITS.has(baseUnit);
-                    const buyCurPerUsdNow = getSafeRatePerUsd(buyCurrency, marketRates);
-                    const currentValueInBuyCur = lv.currentValueUsd * buyCurPerUsdNow;
-                    const profitLossInBuyCur = currentValueInBuyCur - originalTotalSpend;
+                    {/* Row 3: Kâr / Zarar */}
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 pt-1 border-t border-slate-200/50 dark:border-[#1F2A3E]">
+                      <span className="text-slate-600 dark:text-[#94A3B8] font-medium">
+                        Kâr / Zarar
+                      </span>
+                      <span
+                        className={`font-num font-semibold whitespace-nowrap ${
+                          isDisplayPLPositive
+                            ? 'text-[#0D9466] dark:text-[#10B981]'
+                            : 'text-[#DC2626] dark:text-[#EF4444]'
+                        }`}
+                      >
+                        {displayProfitLossText}
+                      </span>
+                    </div>
 
-                    const inflFactor =
-                      lv.cumulativeInflationFactor > 0 ? lv.cumulativeInflationFactor : 1;
-                    const realValueInBuyCur = currentValueInBuyCur / inflFactor;
-                    const inflationLossInBuyCur = realValueInBuyCur - currentValueInBuyCur;
-                    const realProfitLossInBuyCur = realValueInBuyCur - originalTotalSpend;
-
-                    const displayBuyCostText = usePurchaseCurrency
-                      ? formatCurrencyAmount(originalTotalSpend, buyCurrency)
-                      : formatBaseAmount(lv.costInBase, baseUnit);
-
-                    const displayCurrentCostText = usePurchaseCurrency
-                      ? formatCurrencyAmount(currentValueInBuyCur, buyCurrency)
-                      : formatBaseAmount(lv.currentValueInBase, baseUnit);
-
-                    const displayProfitLossValue = usePurchaseCurrency
-                      ? profitLossInBuyCur
-                      : lv.profitLossInBase;
-
-                    const displayProfitLossText = usePurchaseCurrency
-                      ? formatSignedCurrencyAmount(profitLossInBuyCur, buyCurrency)
-                      : formatSignedBaseAmount(lv.profitLossInBase, baseUnit);
-
-                    const displayInflationLossValue = usePurchaseCurrency
-                      ? inflationLossInBuyCur
-                      : lv.inflationLossInBase;
-
-                    const displayInflationLossText = usePurchaseCurrency
-                      ? formatSignedCurrencyAmount(inflationLossInBuyCur, buyCurrency)
-                      : formatSignedBaseAmount(lv.inflationLossInBase, baseUnit);
-
-                    const displayRealValueText = usePurchaseCurrency
-                      ? formatCurrencyAmount(realValueInBuyCur, buyCurrency)
-                      : formatBaseAmount(lv.realValueInBase, baseUnit);
-
-                    const displayRealPLValue = usePurchaseCurrency
-                      ? realProfitLossInBuyCur
-                      : lv.realProfitLossInBase;
-
-                    const displayRealPLText = usePurchaseCurrency
-                      ? formatSignedCurrencyAmount(realProfitLossInBuyCur, buyCurrency)
-                      : formatSignedBaseAmount(lv.realProfitLossInBase, baseUnit);
-
-                    const showOriginalInParens =
-                      !usePurchaseCurrency &&
-                      buyCurrency !== baseUnit.toUpperCase() &&
-                      Number.isFinite(originalTotalSpend) &&
-                      originalTotalSpend > 0;
-
-                    const isDisplayPLPositive = displayProfitLossValue >= 0;
-                    const isDisplayRealPLPositive = displayRealPLValue >= 0;
-                    const formattedCumInflPct = lv.cumulativeInflationPct.toLocaleString('tr-TR', {
-                      minimumFractionDigits: 1,
-                      maximumFractionDigits: 1,
-                    });
-
-                    return (
-                      <>
-                        {/* Row 1: Alım Maliyeti (alış tarihiyle) */}
+                    {/* Rows 4-6: Enflasyon & Gerçek Alım Gücü */}
+                    {showInflation && (
+                      <div className="pt-1.5 mt-1 border-t border-slate-200/50 dark:border-[#1F2A3E] space-y-1">
                         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                           <span className="text-slate-500 dark:text-[#8494AB]">
-                            Alım Maliyeti{' '}
+                            Enflasyon:{' '}
                             <span className="font-num text-[11px] text-slate-400 dark:text-[#64748B]">
-                              ({formatDateTR(lot.purchaseDate)})
+                              (%{formattedCumInflPct})
                             </span>
                           </span>
-                          <span className="font-num font-medium text-slate-800 dark:text-[#CBD5E1] flex flex-wrap items-baseline justify-end gap-x-1.5">
-                            <span className="whitespace-nowrap">{displayBuyCostText}</span>
-                            {showOriginalInParens && (
-                              <span className="text-[11px] text-slate-400 dark:text-[#64748B] whitespace-nowrap">
-                                ({formatCurrencyAmount(originalTotalSpend, buyCurrency)})
-                              </span>
-                            )}
+                          <span
+                            className={`font-num font-medium whitespace-nowrap ${
+                              displayInflationLossValue < 0
+                                ? 'text-[#DC2626] dark:text-[#EF4444]'
+                                : 'text-slate-700 dark:text-[#CBD5E1]'
+                            }`}
+                          >
+                            {displayInflationLossText}
                           </span>
                         </div>
 
-                        {/* Row 2: Güncel Maliyet (güncel tarihle) */}
                         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                          <span className="text-slate-500 dark:text-[#8494AB]">
-                            Güncel Maliyet{' '}
-                            <span className="font-num text-[11px] text-slate-400 dark:text-[#64748B]">
-                              ({formatDateTR(marketEffectiveDate)})
-                            </span>
-                          </span>
-                          <span className="font-num font-semibold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
-                            {displayCurrentCostText}
-                          </span>
-                        </div>
-
-                        {/* Row 3: Kâr / Zarar (doğrudan + / - tutar) */}
-                        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 pt-1 border-t border-slate-200/50 dark:border-[#1F2A3E]">
                           <span className="text-slate-600 dark:text-[#94A3B8] font-medium">
-                            Kâr / Zarar
+                            Gerçek Değer (Alım Gücü)
+                          </span>
+                          <span className="font-num font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
+                            {displayRealValueText}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                          <span className="text-slate-500 dark:text-[#8494AB]">
+                            Reel Kâr / Zarar
                           </span>
                           <span
                             className={`font-num font-semibold whitespace-nowrap ${
-                              isDisplayPLPositive
+                              isDisplayRealPLPositive
                                 ? 'text-[#0D9466] dark:text-[#10B981]'
                                 : 'text-[#DC2626] dark:text-[#EF4444]'
                             }`}
                           >
-                            {displayProfitLossText}
+                            {displayRealPLText}
                           </span>
                         </div>
-
-                        {/* Rows 4-6: Enflasyon & Gerçek Alım Gücü */}
-                        {showInflation && (
-                          <div className="pt-1.5 mt-1 border-t border-slate-200/50 dark:border-[#1F2A3E] space-y-1">
-                            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                              <span className="text-slate-500 dark:text-[#8494AB]">
-                                Enflasyon:{' '}
-                                <span className="font-num text-[11px] text-slate-400 dark:text-[#64748B]">
-                                  (%{formattedCumInflPct})
-                                </span>
-                              </span>
-                              <span
-                                className={`font-num font-medium whitespace-nowrap ${
-                                  displayInflationLossValue < 0
-                                    ? 'text-[#DC2626] dark:text-[#EF4444]'
-                                    : 'text-slate-700 dark:text-[#CBD5E1]'
-                                }`}
-                              >
-                                {displayInflationLossText}
-                              </span>
-                            </div>
-
-                            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                              <span className="text-slate-600 dark:text-[#94A3B8] font-medium">
-                                Gerçek Değer (Alım Gücü)
-                              </span>
-                              <span className="font-num font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
-                                {displayRealValueText}
-                              </span>
-                            </div>
-
-                            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                              <span className="text-slate-500 dark:text-[#8494AB]">
-                                Reel Kâr / Zarar
-                              </span>
-                              <span
-                                className={`font-num font-semibold whitespace-nowrap ${
-                                  isDisplayRealPLPositive
-                                    ? 'text-[#0D9466] dark:text-[#10B981]'
-                                    : 'text-[#DC2626] dark:text-[#EF4444]'
-                                }`}
-                              >
-                                {displayRealPLText}
-                              </span>
-                            </div>
-                          </div>
-                        )}
-                      </>
-                    );
-                  })()}
-                </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}

@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS } from '../data/assetCatalog';
+import { DEFAULT_PORTFOLIO_PERSON, DEFAULT_SETTINGS } from '../data/assetCatalog';
 import {
   AppSettings,
   LotRecord,
@@ -106,6 +106,30 @@ export async function deleteAssetWithLots(assetId: string): Promise<void> {
   });
 }
 
+export async function deleteMultipleAssetsWithLots(assetIds: string[]): Promise<void> {
+  if (assetIds.length === 0) return;
+  const db = await openPortfolioDB();
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORES.ASSETS, STORES.LOTS], 'readwrite');
+    const assetStore = tx.objectStore(STORES.ASSETS);
+    const lotStore = tx.objectStore(STORES.LOTS);
+    const lotIndex = lotStore.index('assetId');
+
+    for (const assetId of assetIds) {
+      assetStore.delete(assetId);
+      const req = lotIndex.getAllKeys(assetId);
+      req.onsuccess = () => {
+        for (const key of req.result) {
+          lotStore.delete(key);
+        }
+      };
+    }
+
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 // ===================== LOTS =====================
 
 export async function getAllLots(): Promise<LotRecord[]> {
@@ -164,6 +188,10 @@ export async function getAppSettings(): Promise<AppSettings> {
       Array.isArray(row.value.enabledBaseUnits) && row.value.enabledBaseUnits.length > 0
         ? row.value.enabledBaseUnits
         : DEFAULT_SETTINGS.enabledBaseUnits,
+    portfolioPeople:
+      Array.isArray(row.value.portfolioPeople) && row.value.portfolioPeople.length > 0
+        ? row.value.portfolioPeople
+        : [DEFAULT_PORTFOLIO_PERSON],
   };
 
   // One-time upgrade for existing local profiles to live source-based CPI inflation

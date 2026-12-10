@@ -41,6 +41,7 @@ interface AssetListRowProps {
   onEditLot: (asset: PortfolioAssetRecord, lot: LotRecord) => void;
   onOpenSettings: () => void;
   onRemoveAsset: (assetId: string) => void;
+  ownerName?: string;
 }
 
 export const AssetListRow: React.FC<AssetListRowProps> = ({
@@ -57,6 +58,7 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
   onEditLot,
   onOpenSettings,
   onRemoveAsset,
+  ownerName,
 }) => {
   const { asset } = valuation;
   const [expanded, setExpanded] = useState(false);
@@ -220,6 +222,12 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
                 <span className="text-[15px] sm:text-base font-bold text-slate-900 dark:text-[#F8FAFC] leading-snug break-words">
                   {asset.name}
                 </span>
+
+                {ownerName && (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-[#1A2334] border border-slate-200/80 dark:border-[#263248] text-[10px] font-semibold text-slate-600 dark:text-[#94A3B8] shrink-0 max-w-[110px] truncate">
+                    {ownerName}
+                  </span>
+                )}
 
                 {valuation.hasCostAnomaly && (
                   <span
@@ -480,7 +488,7 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
 
           {/* Inline Chronological Lots List */}
           <div className="pt-2.5 border-t border-slate-200/70 dark:border-[#1E293D] space-y-2">
-            {valuation.lots.map((lv, idx) => {
+            {valuation.lots.map((lv) => {
               const isLotPLPos = lv.profitLossInBase >= 0;
               return (
                 <div
@@ -492,9 +500,8 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="font-semibold text-slate-700 dark:text-[#CBD5E1]">
-                        {idx + 1}. Alım ·{' '}
-                        <span className="font-num">{formatDateTR(lv.lot.purchaseDate)}</span>
+                      <span className="font-num font-semibold text-slate-800 dark:text-[#E2E8F0]">
+                        {formatDateTR(lv.lot.purchaseDate)}
                       </span>
                       <span className="text-[11px] text-slate-400 dark:text-[#64748B]">
                         ({lv.holdingDays} gün)

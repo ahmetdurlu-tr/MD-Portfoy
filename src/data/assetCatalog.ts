@@ -339,6 +339,11 @@ export const STOCK_SOURCE_OPTIONS: Array<{
     description: 'TC Borsa İstanbul (BIST) hisse senetleri ve altın/gümüş BYF’leri için canlı TL piyasa verisi (global hisseler yedekli).',
   },
   {
+    id: 'nasdaq',
+    label: 'NASDAQ (Ücretsiz · ABD Teknoloji & ETF)',
+    description: 'NASDAQ borsası (AAPL, MSFT, NVDA, TSLA, AMZN, GOOGL, META, QQQ vb.) için canlı USD piyasa verisi (diğer hisseler yedekli).',
+  },
+  {
     id: 'tradingview',
     label: 'TradingView Scanner (Ücretsiz · Global & BIST)',
     description: 'NASDAQ, NYSE, XETRA ve BIST hisseleri/ETF’leri için tek istekte canlı fiyat (anahtarsız).',
@@ -354,6 +359,15 @@ export const STOCK_SOURCE_OPTIONS: Array<{
     description: 'Uluslararası hisse ve ETF piyasa verileri (proxy/tarayıcı desteği gerektirir).',
   },
 ];
+
+export const DEFAULT_PERSON_ID = 'default';
+
+export const DEFAULT_PORTFOLIO_PERSON = {
+  id: DEFAULT_PERSON_ID,
+  name: 'Ana Portföy',
+  icon: 'wallet' as const,
+  createdAt: '2026-01-01T00:00:00.000Z',
+};
 
 export const DEFAULT_SETTINGS: AppSettings = {
   defaultBaseUnit: 'EUR',
@@ -375,6 +389,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   stockDataSource: 'auto',
   watchedAssetIds: [],
   customWatchedStocks: [],
+  portfolioPeople: [DEFAULT_PORTFOLIO_PERSON],
+  portfolioPrivacyMode: 'unset',
   theme: 'dark',
 };
 

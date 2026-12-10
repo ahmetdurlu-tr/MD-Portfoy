@@ -15,7 +15,9 @@ import {
   AssetCategory,
   BaseUnitId,
   CatalogAsset,
+  FxDataSource,
   MarketRatesSnapshot,
+  MetalDataSource,
   StockDataSource,
 } from '../types/portfolio';
 import {
@@ -24,6 +26,7 @@ import {
   formatSignedPercent,
   getPerformanceCardTint,
 } from '../utils/formatters';
+import { ActiveSourcesFooterCard } from './ActiveSourcesFooterCard';
 import { AssetHistoryChartModal } from './AssetHistoryChartModal';
 import { VersionFooterButton } from './VersionFooterButton';
 
@@ -155,6 +158,8 @@ interface MarketPricesViewProps {
   mode: 'markets' | 'watchlist';
   market: MarketRatesSnapshot;
   activeBaseUnit: BaseUnitId;
+  fxDataSource?: FxDataSource;
+  metalDataSource?: MetalDataSource;
   stockDataSource?: StockDataSource;
   watchedAssetIds: string[];
   customWatchedStocks: CatalogAsset[];
@@ -166,6 +171,7 @@ interface MarketPricesViewProps {
   onAddCustomStockAndWatch: (symbol: string) => void;
   onRequestStockQuotes: (symbols: string[]) => void;
   onGoToMarkets?: (tab: AssetCategory) => void;
+  onOpenSources?: () => void;
 }
 
 const HORIZONTAL_TABS: Array<{ id: AssetCategory; label: string }> = [
@@ -191,6 +197,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   mode,
   market,
   activeBaseUnit,
+  fxDataSource = 'auto',
+  metalDataSource = 'auto',
   stockDataSource = 'auto',
   watchedAssetIds,
   customWatchedStocks,
@@ -202,6 +210,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   onAddCustomStockAndWatch,
   onRequestStockQuotes,
   onGoToMarkets,
+  onOpenSources,
 }) => {
   const [quoteUnit, setQuoteUnit] = useState<MarketQuoteUnit>(() => {
     try {
@@ -861,6 +870,18 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             </div>
             <Plus className="w-4 h-4 text-[#B88926] dark:text-[#D4A853] shrink-0" />
           </button>
+        )}
+
+        {onOpenSources && (
+          <div className="pt-1">
+            <ActiveSourcesFooterCard
+              fxDataSource={fxDataSource}
+              metalDataSource={metalDataSource}
+              stockDataSource={stockDataSource}
+              liveSourceSummary={market.source}
+              onOpenSources={onOpenSources}
+            />
+          </div>
         )}
 
         <VersionFooterButton />
