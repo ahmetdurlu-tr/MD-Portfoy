@@ -818,7 +818,11 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
                       type="button"
                       onClick={async () => {
                         await onSetPrivacyPasswordless(
-                          privacyMode === 'unset' ? true : isPortfolioHidden
+                          totalAssetCount > 0
+                            ? false
+                            : privacyMode === 'unset'
+                            ? true
+                            : isPortfolioHidden
                         );
                       }}
                       className={`w-full h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${

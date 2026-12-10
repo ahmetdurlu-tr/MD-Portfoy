@@ -3,13 +3,16 @@ import {
   AlertCircle,
   Check,
   ChevronDown,
+  Database,
   Download,
   Moon,
+  RefreshCw,
   Sun,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import { StorageDiagnosticsReport } from '../db/legacyMigration';
 import {
   ALL_BASE_UNIT_IDS,
   BASE_UNITS,
@@ -39,12 +42,20 @@ interface SettingsModalProps {
   inflationSource?: string;
   initialOpenTab?: SettingsTabId | null;
   onUpdateSettings: (next: AppSettings) => void;
-  onExportJson: () => Promise<void>;
+  onExportJson: (includeLegacySources?: boolean) => Promise<void>;
   onImportJson: (file: File) => Promise<{ assetsCount: number; lotsCount: number }>;
+  onScanStorageDiagnostics: () => Promise<StorageDiagnosticsReport>;
+  onRecoverLegacyStorage: () => Promise<{
+    migratedAssetsCount: number;
+    migratedLotsCount: number;
+    totalAssetsCount: number;
+    totalLotsCount: number;
+    diagnostics: StorageDiagnosticsReport;
+  }>;
   onClearAll: () => Promise<void>;
 }
 
-export type SettingsTabId = 'benchmark' | 'inflation' | 'sources' | 'baseUnit';
+export type SettingsTabId = 'benchmark' | 'inflation' | 'sources' | 'baseUnit' | 'diagnostics';
 
 type HelpTopicId =
   | 'benchmark'
@@ -52,6 +63,7 @@ type HelpTopicId =
   | 'sources'
   | 'baseUnit'
   | 'backup'
+  | 'diagnostics'
   | 'theme'
   | 'clear';
 
@@ -99,6 +111,13 @@ const SETTING_HELP: Record<HelpTopicId, HelpContent> = {
       'Tüm varlıklarınız, parçalı alım kayıtlarınız, piyasa fiyat önbelleği ve ayarlarınız hiçbir sunucuya gönderilmeden yalnızca kendi cihazınızda (tarayıcı IndexedDB veritabanında) saklanır.',
       '"JSON Yedek İndir" ile tüm verilerinizi tek bir yedek dosyası olarak telefonunuza veya bilgisayarınıza kaydedebilirsiniz.',
       'Yeni bir cihaza geçtiğinizde ya da tarayıcı verilerini temizlediğinizde "JSON Yedekten Geri Yükle" ile kaydınızı eksiksiz olarak geri getirebilirsiniz.',
+    ],
+  },
+  diagnostics: {
+    title: 'Veri Tanı ve Eski Kayıt Kurtarma',
+    paragraphs: [
+      'Bu bölüm cihazınızdaki tüm IndexedDB veritabanlarını, tabloları ve LocalStorage anahtarlarını salt-okunur olarak tarar; hiçbir mevcut kaydı silmez veya üzerine yazmaz.',
+      'Önceki sürümlerde farklı bir veritabanı, tablo veya LocalStorage anahtarında kalmış kayıt tespit edilirse "Eski Kayıtları Güvenle Aktar" ile mevcut portföyünüzle birleştirebilir ya da tüm kaynakları tek JSON yedeğinde indirebilirsiniz.',
     ],
   },
   theme: {
@@ -180,6 +199,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateSettings,
   onExportJson,
   onImportJson,
+  onScanStorageDiagnostics,
+  onRecoverLegacyStorage,
   onClearAll,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -190,11 +211,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     text: string;
   } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<StorageDiagnosticsReport | null>(null);
+  const [scanningDiag, setScanningDiag] = useState(false);
+  const [recoveringDiag, setRecoveringDiag] = useState(false);
+
+  const runDiagnosticsScan = async () => {
+    setScanningDiag(true);
+    try {
+      const report = await onScanStorageDiagnostics();
+      setDiagnostics(report);
+    } catch {
+      // ignore
+    } finally {
+      setScanningDiag(false);
+    }
+  };
 
   useEffect(() => {
     if (isOpen) {
       setOpenTab(initialOpenTab ?? null);
+      void runDiagnosticsScan();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialOpenTab]);
 
   if (!isOpen) return null;
@@ -267,19 +305,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handleExport = async () => {
+  const handleExport = async (includeLegacy = false) => {
     setStatusMessage(null);
     try {
-      await onExportJson();
+      await onExportJson(includeLegacy);
       setStatusMessage({
         type: 'success',
-        text: 'JSON yedek dosyası cihazınıza indirildi.',
+        text: includeLegacy
+          ? 'Mevcut + eski kaynakları içeren tam JSON yedek indirildi.'
+          : 'JSON yedek dosyası cihazınıza indirildi.',
       });
     } catch {
       setStatusMessage({
         type: 'error',
         text: 'Yedek oluşturulurken hata oluştu.',
       });
+    }
+  };
+
+  const handleRecoverLegacy = async () => {
+    setRecoveringDiag(true);
+    setStatusMessage(null);
+    try {
+      const res = await onRecoverLegacyStorage();
+      setDiagnostics(res.diagnostics);
+      setStatusMessage({
+        type: 'success',
+        text:
+          res.migratedAssetsCount > 0 || res.migratedLotsCount > 0
+            ? `Eski kaynaklardan ${res.migratedAssetsCount} varlık ve ${res.migratedLotsCount} alım kaydı güvenle birleştirildi.`
+            : `Tarama tamamlandı · Aktif veritabanında ${res.totalAssetsCount} varlık ve ${res.totalLotsCount} alım kaydı bulunuyor.`,
+      });
+    } catch {
+      setStatusMessage({
+        type: 'error',
+        text: 'Eski kayıtlar taranırken hata oluştu.',
+      });
+    } finally {
+      setRecoveringDiag(false);
     }
   };
 
@@ -1108,7 +1171,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 id="btn-export-json"
                 type="button"
-                onClick={handleExport}
+                onClick={() => handleExport(false)}
                 className="min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#B88926] dark:bg-[#D4A853] text-white dark:text-[#0B0F17] text-sm font-semibold hover:opacity-95 transition-opacity cursor-pointer"
               >
                 <Download className="w-4 h-4" />
@@ -1145,6 +1208,157 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {statusMessage.text}
               </div>
             )}
+
+            {/* 5b. Storage Diagnostics & Legacy Recovery */}
+            <div
+              id="storage-diagnostics-section"
+              className="rounded-2xl border border-slate-200/90 dark:border-[#1F2A3E] bg-slate-50/50 dark:bg-[#151C2B] overflow-hidden"
+            >
+              <div
+                id="settings-tab-diagnostics"
+                role="button"
+                tabIndex={0}
+                aria-expanded={openTab === 'diagnostics'}
+                onClick={() => toggleTab('diagnostics')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    toggleTab('diagnostics');
+                  }
+                }}
+                className="w-full flex items-center justify-between gap-2.5 px-4 py-3 text-left hover:bg-slate-100/70 dark:hover:bg-[#1A2336] transition-colors cursor-pointer select-none"
+              >
+                <div className="min-w-0">
+                  <h4 className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-[#F1F5F9] inline-flex items-center gap-1.5">
+                    <Database className="w-3.5 h-3.5 text-[#9E741D] dark:text-[#D4A853] shrink-0" />
+                    <span>Veri Tanı ve Eski Kayıt Kurtarma</span>
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-[#8494AB] mt-0.5 truncate">
+                    {diagnostics
+                      ? `${diagnostics.databases.length} IndexedDB · ${diagnostics.localStorageKeys.length} LocalStorage anahtarı${
+                          diagnostics.legacySources.length > 0
+                            ? ` · ${diagnostics.legacySources.length} ek/eski kaynak`
+                            : ''
+                        }`
+                      : 'Cihaz depolama alanları taranıyor…'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {renderHelpButton('diagnostics', 'Veri Tanı ve Eski Kayıt Kurtarma')}
+                  <ChevronDown
+                    className={`w-4 h-4 text-slate-400 dark:text-[#8494AB] transition-transform duration-200 ${
+                      openTab === 'diagnostics' ? 'rotate-180' : ''
+                    }`}
+                  />
+                </div>
+              </div>
+
+              {openTab === 'diagnostics' && (
+                <div className="px-4 pb-4 pt-3 border-t border-slate-200/70 dark:border-[#1F2A3E] space-y-3 bg-white/70 dark:bg-[#121824] text-xs">
+                  {/* IndexedDB List */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-700 dark:text-[#CBD5E1]">
+                        IndexedDB Veritabanları
+                      </span>
+                      <button
+                        type="button"
+                        onClick={runDiagnosticsScan}
+                        disabled={scanningDiag}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[#9E741D] dark:text-[#D4A853] hover:underline cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${scanningDiag ? 'animate-spin' : ''}`} />
+                        <span>Yeniden Tara</span>
+                      </button>
+                    </div>
+                    {diagnostics && diagnostics.databases.length > 0 ? (
+                      <div className="space-y-1.5">
+                        {diagnostics.databases.map((dbInfo) => (
+                          <div
+                            key={dbInfo.name}
+                            className="rounded-xl border border-slate-200/80 dark:border-[#243046] bg-slate-50/70 dark:bg-[#161E2E] px-3 py-2 space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-num font-semibold text-slate-800 dark:text-[#F1F5F9] truncate">
+                                {dbInfo.name}{' '}
+                                <span className="text-[10px] font-normal text-slate-500 dark:text-[#8494AB]">
+                                  (v{dbInfo.version})
+                                </span>
+                              </span>
+                              <span
+                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 ${
+                                  dbInfo.isPrimary
+                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                }`}
+                              >
+                                {dbInfo.isPrimary ? 'Aktif DB' : 'Eski / Ek DB'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-num text-slate-500 dark:text-[#94A3B8]">
+                              {dbInfo.stores.length > 0
+                                ? dbInfo.stores.map((s) => `${s.name}: ${s.count}`).join(' · ')
+                                : dbInfo.error || 'Tablo yok'}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500 dark:text-[#8494AB]">
+                        Kayıtlı IndexedDB bulunamadı.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* LocalStorage Keys */}
+                  {diagnostics && diagnostics.localStorageKeys.length > 0 && (
+                    <div className="space-y-1">
+                      <span className="block font-semibold text-slate-700 dark:text-[#CBD5E1]">
+                        LocalStorage Anahtarları ({diagnostics.localStorageKeys.length})
+                      </span>
+                      <div className="max-h-28 overflow-y-auto rounded-xl border border-slate-200/80 dark:border-[#243046] bg-slate-50/70 dark:bg-[#161E2E] divide-y divide-slate-200/60 dark:divide-[#1F2A3E]">
+                        {diagnostics.localStorageKeys.map((item) => (
+                          <div
+                            key={item.key}
+                            className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="font-num text-slate-700 dark:text-[#CBD5E1] truncate">
+                              {item.key}
+                            </span>
+                            <span className="font-num text-[10px] text-slate-500 dark:text-[#8494AB] shrink-0">
+                              {item.hasPortfolioData
+                                ? `${item.detectedAssetsCount} varlık · ${item.detectedLotsCount} alım`
+                                : `${item.sizeBytes} B`}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Recovery & Combined Export Actions */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    <button
+                      id="btn-recover-legacy-storage"
+                      type="button"
+                      disabled={recoveringDiag}
+                      onClick={handleRecoverLegacy}
+                      className="min-h-[38px] px-3 py-2 rounded-xl border border-[#B88926]/50 dark:border-[#D4A853]/50 bg-[#B88926]/10 dark:bg-[#D4A853]/12 text-[#8A5A00] dark:text-[#F5C542] text-xs font-semibold hover:bg-[#B88926]/18 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {recoveringDiag ? 'Taranıyor…' : 'Eski Kayıtları Güvenle Aktar'}
+                    </button>
+                    <button
+                      id="btn-export-combined-json"
+                      type="button"
+                      onClick={() => handleExport(true)}
+                      className="min-h-[38px] px-3 py-2 rounded-xl border border-slate-200 dark:border-[#263248] bg-slate-50 dark:bg-[#192132] text-slate-700 dark:text-[#CBD5E1] text-xs font-medium hover:bg-slate-100 dark:hover:bg-[#222D42] transition-colors cursor-pointer"
+                    >
+                      Tüm Kaynakları JSON Yedekle
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </section>
 
           <hr className="border-slate-200/80 dark:border-[#1E293D]" />

@@ -33,16 +33,31 @@ function cleanZero(value: number): number {
   return value;
 }
 
-function safeFinite(value: number, fallback = 0): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+function coerceNumber(value: unknown): number {
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim().replace(/\s+/g, '');
+    if (!trimmed) return NaN;
+    const normalized =
+      trimmed.includes(',') && !trimmed.includes('.') ? trimmed.replace(',', '.') : trimmed;
+    return Number(normalized);
+  }
+  return NaN;
 }
 
-function safePositive(value: number, fallback = 0): number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
+function safeFinite(value: unknown, fallback = 0): number {
+  const n = coerceNumber(value);
+  return Number.isFinite(n) ? n : fallback;
 }
 
-function safeNonNegative(value: number): number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
+function safePositive(value: unknown, fallback = 0): number {
+  const n = coerceNumber(value);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function safeNonNegative(value: unknown): number {
+  const n = coerceNumber(value);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
 function safeDiv(numerator: number, denominator: number, fallback = 0): number {
@@ -142,7 +157,7 @@ export function getAssetCurrentUnitPriceUsd(
   // 2. Precious Metal (Gold / Silver — uses direct Kapalıçarşı quote if active, else exact 31.1034768 troy oz-to-gram math)
   if (asset.category === 'metal') {
     const metalKey = asset.metalType || 'XAU';
-    const directQuote = market.metalQuotes?.[asset.symbol.toUpperCase()];
+    const directQuote = market.metalQuotes?.[(asset.symbol || '').toUpperCase()];
     const cur = (asset.nativeCurrency || 'TRY').toUpperCase();
     const fx = getSafeRatePerUsd(cur, currentRates);
     const tryPerUsd = getSafeRatePerUsd('TRY', currentRates);
@@ -198,7 +213,7 @@ export function getAssetCurrentUnitPriceUsd(
 
     // Fallback to latest lot's purchase price (prevents fake -100% loss when Yahoo is offline/blocked)
     const latestLot = [...lotsForAsset].sort((a, b) =>
-      b.purchaseDate.localeCompare(a.purchaseDate)
+      String(b.purchaseDate || '').localeCompare(String(a.purchaseDate || ''))
     )[0];
     if (latestLot && Number.isFinite(latestLot.purchasePrice) && latestLot.purchasePrice > 0) {
       const cur = (latestLot.purchaseCurrency || asset.nativeCurrency || 'USD').toUpperCase();
@@ -225,13 +240,14 @@ export function getAssetCurrentUnitPriceUsd(
   }
 
   // 4. Currency (FX)
-  const assetRatePerUsd = getSafeRatePerUsd(asset.symbol, currentRates);
+  const safeAssetSym = (asset.symbol || 'USD').toUpperCase();
+  const assetRatePerUsd = getSafeRatePerUsd(safeAssetSym, currentRates);
   const priceUsd = safeDiv(1, assetRatePerUsd, 0);
 
   return {
     priceUsd,
     nativePrice: 1,
-    nativeCurrency: asset.symbol.toUpperCase(),
+    nativeCurrency: safeAssetSym,
     changePct24h: safeFinite(market.changes24h[asset.symbol], 0),
     source: market.source,
     isManualPrice: false,
@@ -710,9 +726,9 @@ export function calculatePortfolioMetrics(
   for (const asset of assets) {
     // Chronological order: oldest purchase -> newest purchase
     const assetLots = (lotsByAsset.get(asset.id) || []).sort((a, b) => {
-      const dateCmp = a.purchaseDate.localeCompare(b.purchaseDate);
+      const dateCmp = String(a.purchaseDate || '').localeCompare(String(b.purchaseDate || ''));
       if (dateCmp !== 0) return dateCmp;
-      return a.createdAt.localeCompare(b.createdAt);
+      return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
     });
 
     const priceInfo = getAssetCurrentUnitPriceUsd(asset, currentRates, market, assetLots);
@@ -747,7 +763,7 @@ export function calculatePortfolioMetrics(
 
       // Same-currency cash identity: 1 TRY in TRY or 1 EUR in EUR always costs 1 unit
       const isSameCurrencyCash =
-        asset.category === 'currency' && buyCurrency === asset.symbol.toUpperCase();
+        asset.category === 'currency' && buyCurrency === (asset.symbol || '').toUpperCase();
       const lotBuyPrice = isSameCurrencyCash ? 1 : rawLotBuyPrice;
 
       // Sanitized purchase-date FX table with clean historical XAU/XAG resolution

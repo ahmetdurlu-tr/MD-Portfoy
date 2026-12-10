@@ -43,11 +43,17 @@ import {
   getAllAssets,
   getAllLots,
   getAppSettings,
+  getStorageDiagnostics,
+  hydrateAndMigratePortfolioStorage,
   importPortfolioBackup,
   putAsset,
   putLot,
   saveAppSettings,
 } from './db/indexedDb';
+import {
+  StorageDiagnosticsReport,
+  detectLegacyPrivacyFromLocalStorage,
+} from './db/legacyMigration';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
   FALLBACK_ANNUAL_CPI,
@@ -281,20 +287,23 @@ export default function App() {
     }
   }, [settings.theme]);
 
-  // Initial local-first hydration from IndexedDB (instant, silent background rate sync)
+  // Initial local-first hydration from IndexedDB + non-destructive legacy migration
   useEffect(() => {
     let active = true;
 
     async function hydrate() {
       try {
-        const [storedAssets, storedLots, storedSettings, cachedMarket] = await Promise.all([
-          getAllAssets(),
-          getAllLots(),
-          getAppSettings(),
+        const [hydrated, cachedMarket] = await Promise.all([
+          hydrateAndMigratePortfolioStorage(),
           loadCachedMarketSnapshot(),
         ]);
 
         if (!active) return;
+
+        const storedAssets = hydrated.assets;
+        const storedLots = hydrated.lots;
+        const storedSettings = hydrated.settings;
+        const lsPrivacy = detectLegacyPrivacyFromLocalStorage();
 
         let resolvedPrivacyMode: PortfolioPrivacyMode =
           storedSettings.portfolioPrivacyMode === 'pin' &&
@@ -306,22 +315,38 @@ export default function App() {
         let resolvedPrivacyPin =
           resolvedPrivacyMode === 'pin' ? storedSettings.portfolioPrivacyPin : undefined;
 
-        try {
-          if (resolvedPrivacyMode === 'unset') {
-            const lsMode = window.localStorage.getItem('md_portfoy_privacy_mode');
-            const lsPin = window.localStorage.getItem('md_portfoy_privacy_pin') || '';
-            if (lsMode === 'pin' && lsPin.length === 6) {
-              resolvedPrivacyMode = 'pin';
-              resolvedPrivacyPin = lsPin;
-            } else if (lsMode === 'none') {
-              resolvedPrivacyMode = 'none';
-            }
+        if (resolvedPrivacyMode === 'unset') {
+          if (lsPrivacy.mode === 'pin' && lsPrivacy.pin?.length === 6) {
+            resolvedPrivacyMode = 'pin';
+            resolvedPrivacyPin = lsPrivacy.pin;
+          } else if (lsPrivacy.mode === 'none') {
+            resolvedPrivacyMode = 'none';
           }
+        }
+
+        const hasExistingPortfolioRecords =
+          storedAssets.length > 0 ||
+          storedLots.length > 0 ||
+          (storedSettings.portfolioPeople && storedSettings.portfolioPeople.length > 1);
+
+        let upgradedPrePrivacyProfile = false;
+        // Existing users upgrading from an older version (before privacy lock existed)
+        // must NOT be treated as first-time 'unset' users or have their records hidden.
+        if (resolvedPrivacyMode === 'unset' && hasExistingPortfolioRecords) {
+          resolvedPrivacyMode = 'none';
+          resolvedPrivacyPin = undefined;
+          upgradedPrePrivacyProfile = true;
+        }
+
+        try {
           window.localStorage.setItem('md_portfoy_privacy_mode', resolvedPrivacyMode);
           if (resolvedPrivacyMode === 'pin' && resolvedPrivacyPin) {
             window.localStorage.setItem('md_portfoy_privacy_pin', resolvedPrivacyPin);
           } else {
             window.localStorage.removeItem('md_portfoy_privacy_pin');
+          }
+          if (upgradedPrePrivacyProfile) {
+            window.localStorage.setItem('md_portfoy_privacy_hidden', '0');
           }
         } catch {
           // ignore storage errors
@@ -334,12 +359,77 @@ export default function App() {
           portfolioPrivacyPin: resolvedPrivacyPin,
         };
 
+        if (
+          upgradedPrePrivacyProfile ||
+          hydratedSettings.portfolioPrivacyMode !== storedSettings.portfolioPrivacyMode
+        ) {
+          await saveAppSettings(hydratedSettings).catch(() => {});
+        }
+
+        // Determine initial visibility without hiding upgraded/recovered user records
+        const initialHidden =
+          resolvedPrivacyMode === 'pin'
+            ? true
+            : resolvedPrivacyMode === 'unset'
+            ? true
+            : upgradedPrePrivacyProfile || hydrated.migratedAssetsCount > 0
+            ? false
+            : hasExistingPortfolioRecords && lsPrivacy.hiddenFlag !== '1'
+            ? false
+            : true;
+
+        // Ensure selected person tab does not hide existing/migrated records behind an empty/stale ID
+        const peopleList =
+          hydratedSettings.portfolioPeople && hydratedSettings.portfolioPeople.length > 0
+            ? hydratedSettings.portfolioPeople
+            : [DEFAULT_PORTFOLIO_PERSON];
+        if (storedAssets.length > 0) {
+          const savedPid = (() => {
+            try {
+              return window.localStorage.getItem('md_portfoy_active_person_id') || DEFAULT_PERSON_ID;
+            } catch {
+              return DEFAULT_PERSON_ID;
+            }
+          })();
+          const validIds = new Set(peopleList.map((p) => p.id));
+          const hasMatchingForSaved =
+            savedPid === ALL_PEOPLE_ID
+              ? peopleList.length > 1
+              : validIds.has(savedPid) &&
+                storedAssets.some((a) => {
+                  const pid = a.personId || DEFAULT_PERSON_ID;
+                  if (pid === savedPid) return true;
+                  const isPrimary = savedPid === (peopleList[0]?.id || DEFAULT_PERSON_ID);
+                  return isPrimary && !validIds.has(pid);
+                });
+
+          if (!hasMatchingForSaved) {
+            const ownerIds = Array.from(
+              new Set(storedAssets.map((a) => a.personId || DEFAULT_PERSON_ID))
+            );
+            const firstMatchingPerson = peopleList.find((p) => ownerIds.includes(p.id));
+            if (ownerIds.length > 1 && peopleList.length > 1) {
+              setSelectedPersonId(ALL_PEOPLE_ID);
+            } else if (firstMatchingPerson) {
+              setSelectedPersonId(firstMatchingPerson.id);
+            } else {
+              setSelectedPersonId(peopleList[0]?.id || DEFAULT_PERSON_ID);
+            }
+          }
+        }
+
         setAssets(storedAssets);
         setLots(storedLots);
         setSettings(hydratedSettings);
         setMarket(cachedMarket);
-        setIsPortfolioHidden(true);
+        setIsPortfolioHidden(initialHidden);
         setDbReady(true);
+
+        if (hydrated.migratedAssetsCount > 0 || hydrated.migratedLotsCount > 0) {
+          showToast(
+            `Önceki sürümden ${hydrated.migratedAssetsCount} varlık ve ${hydrated.migratedLotsCount} alım kaydı güvenle aktarıldı.`
+          );
+        }
 
         // Silent background market & CPI refresh (no spinner, no toast, no page reload)
         const extraSymbols =
@@ -381,7 +471,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [showToast]);
 
   // Silent background rate refresh every 5 minutes & when returning to tab (zero page reload / zero toast)
   useEffect(() => {
@@ -1366,47 +1456,109 @@ export default function App() {
     [assets, showToast]
   );
 
-  const handleExportJson = useCallback(async () => {
-    const payload = await exportPortfolioBackup();
+  const handleExportJson = useCallback(async (includeLegacySources = false) => {
+    const payload = await exportPortfolioBackup(includeLegacySources);
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json',
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `varliklarim-yedek-${getTodayISO()}.json`;
+    a.download = includeLegacySources
+      ? `varliklarim-tam-yedek-${getTodayISO()}.json`
+      : `varliklarim-yedek-${getTodayISO()}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   }, []);
 
-  const handleImportJson = useCallback(async (file: File) => {
-    const text = await file.text();
-    const parsed = JSON.parse(text);
-    const result = await importPortfolioBackup(parsed);
+  const handleImportJson = useCallback(
+    async (file: File) => {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const result = await importPortfolioBackup(parsed);
 
-    const [freshAssets, freshLots, freshSettings, freshCache] = await Promise.all([
-      getAllAssets(),
-      getAllLots(),
-      getAppSettings(),
-      loadCachedMarketSnapshot(),
-    ]);
+      const [freshAssets, freshLots, freshSettings, freshCache] = await Promise.all([
+        getAllAssets(),
+        getAllLots(),
+        getAppSettings(),
+        loadCachedMarketSnapshot(),
+      ]);
 
-    setAssets(freshAssets);
-    setLots(freshLots);
-    setSettings(freshSettings);
-    setMarket(freshCache);
+      const nextSettings: AppSettings =
+        result.assetsCount > 0 &&
+        freshSettings.portfolioPrivacyMode !== 'pin' &&
+        freshSettings.portfolioPrivacyMode !== 'none'
+          ? { ...freshSettings, portfolioPrivacyMode: 'none' }
+          : freshSettings;
 
-    refreshLiveMarketData(freshAssets, [], {
-      fxSource: freshSettings.fxDataSource,
-      metalSource: freshSettings.metalDataSource,
-      stockSource: freshSettings.stockDataSource,
-    })
-      .then(setMarket)
-      .catch(() => {});
-    return result;
+      if (nextSettings !== freshSettings) {
+        await saveAppSettings(nextSettings).catch(() => {});
+        try {
+          window.localStorage.setItem('md_portfoy_privacy_mode', 'none');
+          window.localStorage.setItem('md_portfoy_privacy_hidden', '0');
+        } catch {
+          // ignore
+        }
+      }
+
+      setAssets(freshAssets);
+      setLots(freshLots);
+      setSettings(nextSettings);
+      setMarket(freshCache);
+      if (result.assetsCount > 0 && nextSettings.portfolioPrivacyMode !== 'pin') {
+        setIsPortfolioHidden(false);
+      }
+
+      refreshLiveMarketData(freshAssets, [], {
+        fxSource: nextSettings.fxDataSource,
+        metalSource: nextSettings.metalDataSource,
+        stockSource: nextSettings.stockDataSource,
+      })
+        .then(setMarket)
+        .catch(() => {});
+      return result;
+    },
+    []
+  );
+
+  const handleScanStorageDiagnostics = useCallback(async (): Promise<StorageDiagnosticsReport> => {
+    return getStorageDiagnostics();
   }, []);
+
+  const handleRecoverLegacyStorage = useCallback(async () => {
+    const hydrated = await hydrateAndMigratePortfolioStorage();
+    let nextSettings = hydrated.settings;
+    if (
+      (hydrated.assets.length > 0 || hydrated.lots.length > 0) &&
+      nextSettings.portfolioPrivacyMode !== 'pin' &&
+      nextSettings.portfolioPrivacyMode !== 'none'
+    ) {
+      nextSettings = { ...nextSettings, portfolioPrivacyMode: 'none' };
+      await saveAppSettings(nextSettings).catch(() => {});
+    }
+
+    setAssets(hydrated.assets);
+    setLots(hydrated.lots);
+    setSettings(nextSettings);
+    if (hydrated.assets.length > 0 && nextSettings.portfolioPrivacyMode !== 'pin') {
+      setIsPortfolioHidden(false);
+    }
+
+    if (hydrated.migratedAssetsCount > 0 || hydrated.migratedLotsCount > 0) {
+      showToast(
+        `${hydrated.migratedAssetsCount} varlık ve ${hydrated.migratedLotsCount} alım kaydı güvenle birleştirildi.`
+      );
+    }
+    return {
+      migratedAssetsCount: hydrated.migratedAssetsCount,
+      migratedLotsCount: hydrated.migratedLotsCount,
+      totalAssetsCount: hydrated.assets.length,
+      totalLotsCount: hydrated.lots.length,
+      diagnostics: hydrated.diagnostics,
+    };
+  }, [showToast]);
 
   const handleClearAll = useCallback(async () => {
     await clearAllPortfolioData();
@@ -2664,6 +2816,8 @@ export default function App() {
         onUpdateSettings={handleUpdateSettings}
         onExportJson={handleExportJson}
         onImportJson={handleImportJson}
+        onScanStorageDiagnostics={handleScanStorageDiagnostics}
+        onRecoverLegacyStorage={handleRecoverLegacyStorage}
         onClearAll={handleClearAll}
       />
 
