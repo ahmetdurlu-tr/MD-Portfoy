@@ -6,13 +6,15 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(({command}) => {
-  const base = command === 'build' ? '/MD-Portfoy/' : '/';
+  const isCapacitorBuild = process.env.CAPACITOR_BUILD === 'true';
+  const base = command === 'build' ? (isCapacitorBuild ? './' : '/MD-Portfoy/') : '/';
   return {
     base,
     plugins: [
       react(),
       tailwindcss(),
       VitePWA({
+        disable: isCapacitorBuild,
         registerType: 'autoUpdate',
         filename: 'sw.js',
         manifestFilename: 'manifest.json',
