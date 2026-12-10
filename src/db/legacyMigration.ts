@@ -78,6 +78,8 @@ const VALID_BASE_UNITS = new Set<BaseUnitId>([
   'TRY',
   'GBP',
   'CHF',
+  'CNY',
+  'RUB',
   'XAG',
 ]);
 
@@ -255,7 +257,11 @@ function normalizeCategory(rawCategory: unknown, symbol: string, catalogMatch?: 
   if (catalogMatch) return catalogMatch.category;
   const upper = symbol.toUpperCase();
   if (upper.startsWith('XAU') || upper.startsWith('XAG')) return 'metal';
-  if (['TRY', 'USD', 'EUR', 'GBP', 'CHF', 'JPY', 'CAD', 'AUD', 'SAR', 'AED'].includes(upper)) {
+  if (
+    ['TRY', 'USD', 'EUR', 'GBP', 'CHF', 'JPY', 'CNY', 'RUB', 'CAD', 'AUD', 'SAR', 'AED'].includes(
+      upper
+    )
+  ) {
     return 'currency';
   }
   return 'stock';

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronRight,
+  GripVertical,
   MoreVertical,
   Pencil,
   Trash2,
@@ -42,6 +43,13 @@ interface AssetListRowProps {
   onOpenSettings: () => void;
   onRemoveAsset: (assetId: string) => void;
   ownerName?: string;
+  dragHandleProps?: {
+    onPointerDown: (e: React.PointerEvent) => void;
+    onClick: (e: React.MouseEvent) => void;
+  };
+  isDragging?: boolean;
+  rowRef?: (el: HTMLElement | null) => void;
+  suppressClick?: () => boolean;
 }
 
 export const AssetListRow: React.FC<AssetListRowProps> = ({
@@ -59,6 +67,10 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
   onOpenSettings,
   onRemoveAsset,
   ownerName,
+  dragHandleProps,
+  isDragging = false,
+  rowRef,
+  suppressClick,
 }) => {
   const { asset } = valuation;
   const [expanded, setExpanded] = useState(false);
@@ -123,8 +135,15 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
 
   return (
     <div
+      ref={rowRef}
       id={`asset-row-${asset.id}`}
-      className={`relative transition-colors ${menuOpen ? 'z-20' : 'z-0'}`}
+      className={`relative transition-shadow ${
+        isDragging
+          ? 'z-30 ring-2 ring-[#B88926] dark:ring-[#D4A853] shadow-2xl shadow-black/25 rounded-xl select-none'
+          : menuOpen
+          ? 'z-20'
+          : 'z-0'
+      }`}
       onMouseEnter={() => onHover(asset.id)}
       onMouseLeave={() => onHover(null)}
     >
@@ -170,6 +189,7 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
           onClick={() => {
+            if (suppressClick?.()) return;
             if (swipeX !== 0) {
               setSwipeX(0);
               setConfirmRemove(false);
@@ -180,7 +200,7 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
           style={{
             transform: `translateX(${swipeX}px)`,
           }}
-          className={`relative z-10 flex items-center justify-between gap-3 px-4 sm:px-5 py-4 bg-white dark:bg-[#121824] ${getPerformanceRowTint(
+          className={`relative z-10 flex items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-5 py-4 bg-white dark:bg-[#121824] ${getPerformanceRowTint(
             valuation.profitLossInBase
           )} transition-all duration-150 ease-out cursor-pointer ${
             isHighlighted
@@ -188,8 +208,23 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
               : 'hover:brightness-[0.985] dark:hover:brightness-105'
           }`}
         >
-          {/* Left: Vertical Slice Color Bar + Accordion Chevron + Name & Lot Count / Share */}
-          <div className="flex items-stretch gap-3 min-w-0 flex-1">
+          {/* Left: Optional Drag Handle + Vertical Slice Color Bar + Accordion Chevron + Name */}
+          <div className="flex items-stretch gap-2.5 sm:gap-3 min-w-0 flex-1">
+            {dragHandleProps && (
+              <button
+                type="button"
+                aria-label={`${asset.name} sırasını sürükleyerek değiştir`}
+                title="Sıralamak için basılı tutup sürükleyin"
+                {...dragHandleProps}
+                onTouchStart={(e) => e.stopPropagation()}
+                onTouchMove={(e) => e.stopPropagation()}
+                onTouchEnd={(e) => e.stopPropagation()}
+                className="min-w-[28px] -ml-1.5 self-center min-h-[42px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-[#9E741D] dark:text-[#64748B] dark:hover:text-[#D4A853] touch-none select-none cursor-grab active:cursor-grabbing shrink-0"
+              >
+                <GripVertical className="w-4 h-4" />
+              </button>
+            )}
+
             <span
               className="w-1.5 self-stretch min-h-[42px] rounded-full shrink-0"
               style={{ backgroundColor: asset.color }}
@@ -219,12 +254,12 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
                   )}
                 </button>
 
-                <span className="text-[15px] sm:text-base font-bold text-slate-900 dark:text-[#F8FAFC] leading-snug break-words">
+                <span className="text-[16px] sm:text-[17px] font-bold text-slate-900 dark:text-[#F8FAFC] leading-snug break-words">
                   {asset.name}
                 </span>
 
                 {ownerName && (
-                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-[#1A2334] border border-slate-200/80 dark:border-[#263248] text-[10px] font-semibold text-slate-600 dark:text-[#94A3B8] shrink-0 max-w-[110px] truncate">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#1A2334] border border-slate-200/80 dark:border-[#263248] text-[11.5px] font-semibold text-slate-600 dark:text-[#94A3B8] shrink-0 max-w-[115px] truncate">
                     {ownerName}
                   </span>
                 )}
@@ -234,12 +269,12 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
                     title="Alış birim fiyatında olağandışı değer tespit edildi — detaylardan kontrol edin"
                     className="inline-flex items-center text-amber-600 dark:text-amber-400 shrink-0"
                   >
-                    <AlertTriangle className="w-3.5 h-3.5" />
+                    <AlertTriangle className="w-4 h-4" />
                   </span>
                 )}
               </div>
 
-              <div className="mt-0.5 pl-6 text-xs font-num text-slate-500 dark:text-[#8494AB] flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+              <div className="mt-1 pl-6 text-[13.5px] sm:text-sm font-num text-slate-600 dark:text-[#94A3B8] flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
                 <span className="whitespace-nowrap">
                   Güncel Kur: {formatUnitPriceInBase(valuation.currentUnitPriceInBase, baseUnit)}
                 </span>
@@ -254,10 +289,10 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
           {/* Right: Bold Quantity + Quiet Symbol + Subtle ⋮ Menu */}
           <div className="flex items-center gap-1.5 shrink-0">
             <div className="text-right font-num">
-              <div className="text-[15px] sm:text-base font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
+              <div className="text-[16px] sm:text-[17px] font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
                 {formatQuantity(valuation.totalQuantity, asset.unitLabel)}
               </div>
-              <div className="mt-0.5 text-xs text-slate-400 dark:text-[#64748B] whitespace-nowrap">
+              <div className="mt-0.5 text-[13px] font-medium text-slate-500 dark:text-[#94A3B8] whitespace-nowrap">
                 {asset.symbol}
               </div>
             </div>
@@ -327,23 +362,23 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
       {expanded && (
         <div
           id={`asset-accordion-${asset.id}`}
-          className="border-t border-slate-100 dark:border-[#1B2435] bg-slate-50/75 dark:bg-[#0E141F] px-4 sm:px-5 py-3.5 space-y-3 text-xs"
+          className="border-t border-slate-100 dark:border-[#1B2435] bg-slate-50/75 dark:bg-[#0E141F] px-4 sm:px-5 py-4 space-y-3.5 text-[13.5px] sm:text-sm"
         >
           {/* Asset Metrics Summary inside Accordion */}
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-              <span className="text-slate-500 dark:text-[#8494AB]">
+              <span className="text-slate-600 dark:text-[#94A3B8]">
                 Güncel Değer:{' '}
-                <strong className="font-num text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
+                <strong className="font-num text-[14.5px] text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
                   {formatBaseAmount(valuation.currentValueInBase, baseUnit)}
                 </strong>
               </span>
-              <span className="font-num text-slate-500 dark:text-[#8494AB] whitespace-nowrap">
+              <span className="font-num text-slate-600 dark:text-[#94A3B8] whitespace-nowrap">
                 Birim: {formatUnitPriceInBase(valuation.currentUnitPriceInBase, baseUnit)}{' '}
                 <span
                   className={
                     valuation.changePct24h === 0
-                      ? 'text-slate-400 dark:text-[#64748B]'
+                      ? 'text-slate-500 dark:text-[#8494AB]'
                       : isChangePositive
                       ? 'text-[#0D9466] dark:text-[#10B981]'
                       : 'text-[#DC2626] dark:text-[#EF4444]'
@@ -355,24 +390,24 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
             </div>
 
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-              <span className="text-slate-500 dark:text-[#8494AB]">
+              <span className="text-slate-600 dark:text-[#94A3B8]">
                 Maliyet:{' '}
-                <span className="font-num text-slate-800 dark:text-[#CBD5E1] whitespace-nowrap">
+                <span className="font-num text-slate-800 dark:text-[#E2E8F0] whitespace-nowrap">
                   {formatBaseAmount(valuation.totalCostInBase, baseUnit)}
                 </span>{' '}
-                <span className="font-num text-[11px] text-slate-400 dark:text-[#64748B] whitespace-nowrap">
+                <span className="font-num text-[12.5px] text-slate-500 dark:text-[#8494AB] whitespace-nowrap">
                   (Ort: {formatUnitPriceInBase(valuation.avgUnitCostInBase, baseUnit)})
                 </span>
               </span>
 
               <span
-                className={`font-num font-semibold flex flex-wrap items-baseline gap-x-1.5 ${
+                className={`font-num text-[14.5px] font-bold flex flex-wrap items-baseline gap-x-1.5 ${
                   isPLPositive
                     ? 'text-[#0D9466] dark:text-[#10B981]'
                     : 'text-[#DC2626] dark:text-[#EF4444]'
                 }`}
               >
-                <span className="font-sans text-[11px] font-medium text-slate-500 dark:text-[#8494AB]">
+                <span className="font-sans text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8]">
                   Kâr/Zarar:
                 </span>
                 <span className="whitespace-nowrap">
@@ -386,7 +421,7 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
 
             {showBenchmark && benchmarkDiffLabel && (
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-[#8494AB]">
+                <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-[#94A3B8]">
                   <span>{benchmarkDiffLabel}</span>
                   <button
                     type="button"
@@ -395,14 +430,14 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
                     title="Kıyaslama ölçüsünü düzenle"
                     className="p-0.5 rounded text-[#9E741D] dark:text-[#D4A853] hover:opacity-80 cursor-pointer"
                   >
-                    <Pencil className="w-3 h-3" />
+                    <Pencil className="w-3.5 h-3.5" />
                   </button>
-                  <span className="font-num text-[11px] text-slate-400 dark:text-[#64748B] whitespace-nowrap">
+                  <span className="font-num text-[12.5px] text-slate-500 dark:text-[#8494AB] whitespace-nowrap">
                     ({benchmarkShortName}: {formatBaseAmount(valuation.benchmarkValueInBase, baseUnit)})
                   </span>
                 </span>
                 <span
-                  className={`font-num font-semibold flex flex-wrap items-baseline gap-x-1.5 ${
+                  className={`font-num text-[14.5px] font-bold flex flex-wrap items-baseline gap-x-1.5 ${
                     isBenchPositive
                       ? 'text-[#0D9466] dark:text-[#10B981]'
                       : 'text-[#DC2626] dark:text-[#EF4444]'
@@ -419,20 +454,20 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
             )}
 
             {showInflation && (
-              <div className="space-y-1 pt-1 border-t border-slate-200/60 dark:border-[#1E293D]">
+              <div className="space-y-1.5 pt-1.5 border-t border-slate-200/60 dark:border-[#1E293D]">
                 {isMetalBaseUnit(baseUnit) ? (
-                  <p className="text-[11px] text-slate-500 dark:text-[#8494AB]">
+                  <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                     Enflasyon: Altın/gümüş fiziki ölçü birimidir; alım gücü hesabı EUR, USD veya TRY
                     görünümünde yapılır.
                   </p>
                 ) : (
                   <>
                     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                      <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-[#8494AB]">
+                      <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-[#94A3B8]">
                         <span>
                           Enflasyon:{' '}
                           <span
-                            className={`font-num font-medium whitespace-nowrap ${
+                            className={`font-num font-semibold whitespace-nowrap ${
                               valuation.inflationLossInBase < 0
                                 ? 'text-[#DC2626] dark:text-[#EF4444]'
                                 : 'text-slate-700 dark:text-[#CBD5E1]'
@@ -448,11 +483,11 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
                           title="Enflasyon oranını düzenle"
                           className="p-0.5 rounded text-[#9E741D] dark:text-[#D4A853] hover:opacity-80 cursor-pointer"
                         >
-                          <Pencil className="w-3 h-3" />
+                          <Pencil className="w-3.5 h-3.5" />
                         </button>
                       </span>
-                      <span className="font-num text-slate-600 dark:text-[#CBD5E1] whitespace-nowrap">
-                        <span className="font-sans text-[11px] text-slate-500 dark:text-[#8494AB]">
+                      <span className="font-num text-slate-700 dark:text-[#CBD5E1] whitespace-nowrap">
+                        <span className="font-sans text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                           Gerçek Değer:{' '}
                         </span>
                         <strong className="text-slate-900 dark:text-[#F8FAFC]">
@@ -462,11 +497,11 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
-                      <span className="text-[11px] text-slate-500 dark:text-[#8494AB]">
+                      <span className="text-[13px] text-slate-600 dark:text-[#94A3B8]">
                         Reel Kâr / Zarar
                       </span>
                       <span
-                        className={`font-num font-medium flex flex-wrap items-baseline gap-x-1.5 ${
+                        className={`font-num text-[14.5px] font-semibold flex flex-wrap items-baseline gap-x-1.5 ${
                           isRealPositive
                             ? 'text-[#0D9466] dark:text-[#10B981]'
                             : 'text-[#DC2626] dark:text-[#EF4444]'
@@ -494,16 +529,16 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
                 <div
                   key={lv.lot.id}
                   id={`accordion-lot-${lv.lot.id}`}
-                  className={`rounded-xl bg-white dark:bg-[#121824] border px-3 py-2.5 space-y-1 ${getPerformanceCardTint(
+                  className={`rounded-xl bg-white dark:bg-[#121824] border px-3.5 py-3 space-y-1.5 ${getPerformanceCardTint(
                     lv.profitLossInBase
                   )}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="font-num font-semibold text-slate-800 dark:text-[#E2E8F0]">
+                      <span className="font-num text-[14.5px] font-semibold text-slate-900 dark:text-[#F1F5F9]">
                         {formatDateTR(lv.lot.purchaseDate)}
                       </span>
-                      <span className="text-[11px] text-slate-400 dark:text-[#64748B]">
+                      <span className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                         ({lv.holdingDays} gün)
                       </span>
                       <button
@@ -512,22 +547,22 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
                         aria-label="Bu alım parçasını düzenle"
                         className="p-1 rounded text-slate-400 hover:text-[#B88926] dark:hover:text-[#D4A853] cursor-pointer"
                       >
-                        <Pencil className="w-3 h-3" />
+                        <Pencil className="w-3.5 h-3.5" />
                       </button>
                     </div>
 
-                    <span className="font-num font-semibold text-slate-900 dark:text-[#F1F5F9] whitespace-nowrap">
+                    <span className="font-num text-[14.5px] font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
                       {formatQuantity(lv.lot.quantity, asset.unitLabel)}
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 font-num text-[11.5px]">
-                    <span className="text-slate-500 dark:text-[#8494AB] whitespace-nowrap">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 font-num text-[13px]">
+                    <span className="text-slate-600 dark:text-[#94A3B8] whitespace-nowrap">
                       Alış: {formatCurrencyAmount(lv.lot.purchasePrice, lv.lot.purchaseCurrency)} ·
                       Değer: {formatBaseAmount(lv.currentValueInBase, baseUnit)}
                     </span>
                     <span
-                      className={`font-semibold whitespace-nowrap ${
+                      className={`font-bold whitespace-nowrap ${
                         isLotPLPos
                           ? 'text-[#0D9466] dark:text-[#10B981]'
                           : 'text-[#DC2626] dark:text-[#EF4444]'
@@ -539,9 +574,9 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
                   </div>
 
                   {lv.costAnomalyWarning && (
-                    <div className="pt-1 flex items-center justify-between gap-2 text-[11px] text-amber-700 dark:text-amber-300">
+                    <div className="pt-1 flex items-center justify-between gap-2 text-[12.5px] text-amber-700 dark:text-amber-300">
                       <span className="inline-flex items-center gap-1">
-                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                         <span>{lv.costAnomalyWarning}</span>
                       </span>
                       <button
@@ -561,7 +596,7 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenDetails(asset.id)}
-                className="text-xs font-semibold text-[#9E741D] dark:text-[#D4A853] hover:underline cursor-pointer"
+                className="text-[13.5px] font-semibold text-[#9E741D] dark:text-[#D4A853] hover:underline cursor-pointer"
               >
                 Tüm Detayları Aç →
               </button>

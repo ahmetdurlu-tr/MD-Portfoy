@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { ActiveSourcesFooterCard } from './components/ActiveSourcesFooterCard';
 import { AddInvestmentModal } from './components/AddInvestmentModal';
+import { AppSelect } from './components/AppSelect';
 import { AssetListRow } from './components/AssetListRow';
 import { BaseUnitSelector } from './components/BaseUnitSelector';
 import { HalfDonutChart } from './components/HalfDonutChart';
@@ -55,6 +56,7 @@ import {
   detectLegacyPrivacyFromLocalStorage,
 } from './db/legacyMigration';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { usePointerReorder } from './hooks/usePointerReorder';
 import {
   FALLBACK_ANNUAL_CPI,
   FALLBACK_RATES_USD,
@@ -936,6 +938,30 @@ export default function App() {
     [settings]
   );
 
+  const handleReorderWatched = useCallback(
+    async (orderedCategoryIds: string[]) => {
+      if (orderedCategoryIds.length < 2) return;
+      const currentWatched = settingsRef.current.watchedAssetIds || [];
+      const catSet = new Set(orderedCategoryIds);
+      let cursor = 0;
+      const nextWatched = currentWatched.map((id) =>
+        catSet.has(id) ? orderedCategoryIds[cursor++] : id
+      );
+      // Append any remaining IDs if somehow not present yet
+      while (cursor < orderedCategoryIds.length) {
+        nextWatched.push(orderedCategoryIds[cursor++]);
+      }
+      const next: AppSettings = {
+        ...settingsRef.current,
+        watchedAssetIds: nextWatched,
+      };
+      settingsRef.current = next;
+      setSettings(next);
+      await saveAppSettings(next);
+    },
+    []
+  );
+
   const handleAddCustomStockAndWatch = useCallback(
     async (rawSymbol: string) => {
       const cleanSym = rawSymbol.trim().toUpperCase();
@@ -1265,6 +1291,60 @@ export default function App() {
       }
     },
     [assets, portfolioPeople, selectedDetailAssetId, selectedPersonId, settings, showToast]
+  );
+
+  const handleReorderPeople = useCallback(async (orderedPersonIds: string[]) => {
+    if (orderedPersonIds.length < 2) return;
+    const currentPeople = settingsRef.current.portfolioPeople || [DEFAULT_PORTFOLIO_PERSON];
+    const byId = new Map(currentPeople.map((p) => [p.id, p]));
+    const nextPeople: PortfolioPerson[] = [];
+    for (const id of orderedPersonIds) {
+      const found = byId.get(id);
+      if (found) {
+        nextPeople.push(found);
+        byId.delete(id);
+      }
+    }
+    for (const leftover of byId.values()) {
+      nextPeople.push(leftover);
+    }
+    const next: AppSettings = {
+      ...settingsRef.current,
+      portfolioPeople: nextPeople,
+    };
+    settingsRef.current = next;
+    setSettings(next);
+    await saveAppSettings(next);
+  }, []);
+
+  const handleReorderPortfolioAssets = useCallback(
+    async (orderedVisibleIds: string[]) => {
+      if (orderedVisibleIds.length < 2) return;
+      const allAssetIds = assets.map((a) => a.id);
+      const savedOrder = (settingsRef.current.portfolioAssetOrder || []).filter((id) =>
+        allAssetIds.includes(id)
+      );
+      const fullCurrent = [
+        ...savedOrder,
+        ...allAssetIds.filter((id) => !savedOrder.includes(id)),
+      ];
+      const visibleSet = new Set(orderedVisibleIds);
+      let cursor = 0;
+      const nextOrder = fullCurrent.map((id) =>
+        visibleSet.has(id) ? orderedVisibleIds[cursor++] : id
+      );
+      while (cursor < orderedVisibleIds.length) {
+        nextOrder.push(orderedVisibleIds[cursor++]);
+      }
+      const next: AppSettings = {
+        ...settingsRef.current,
+        portfolioAssetOrder: nextOrder,
+      };
+      settingsRef.current = next;
+      setSettings(next);
+      await saveAppSettings(next);
+    },
+    [assets]
   );
 
   // Add or edit lot (persisted atomically in IndexedDB)
@@ -1605,6 +1685,45 @@ export default function App() {
     () => calculatePortfolioMetrics(filteredAssets, filteredLots, market, settings),
     [filteredAssets, filteredLots, market, settings]
   );
+
+  const orderedSummaryAssets = useMemo(() => {
+    const customOrder = settings.portfolioAssetOrder;
+    if (!customOrder || customOrder.length === 0) return summary.assets;
+    const rank = new Map(customOrder.map((id, idx) => [id, idx]));
+    return [...summary.assets].sort((a, b) => {
+      const ra = rank.get(a.asset.id);
+      const rb = rank.get(b.asset.id);
+      if (ra !== undefined && rb !== undefined) return ra - rb;
+      if (ra !== undefined) return -1;
+      if (rb !== undefined) return 1;
+      return 0;
+    });
+  }, [summary.assets, settings.portfolioAssetOrder]);
+
+  const portfolioAssetIds = useMemo(
+    () => orderedSummaryAssets.map((v) => v.asset.id),
+    [orderedSummaryAssets]
+  );
+
+  const {
+    orderedIds: dragOrderedPortfolioIds,
+    draggingId: draggingPortfolioAssetId,
+    wasRecentlyDragged: wasPortfolioRecentlyDragged,
+    registerItemRef: registerPortfolioItemRef,
+    getHandleProps: getPortfolioHandleProps,
+  } = usePointerReorder({
+    itemIds: portfolioAssetIds,
+    disabled: orderedSummaryAssets.length < 2,
+    onReorder: handleReorderPortfolioAssets,
+  });
+
+  const renderedPortfolioAssets = useMemo(() => {
+    const byId = new Map(orderedSummaryAssets.map((v) => [v.asset.id, v]));
+    const result = dragOrderedPortfolioIds
+      .map((id) => byId.get(id))
+      .filter((v): v is NonNullable<typeof v> => Boolean(v));
+    return result.length === orderedSummaryAssets.length ? result : orderedSummaryAssets;
+  }, [dragOrderedPortfolioIds, orderedSummaryAssets]);
 
   const selectedDetailValuation = useMemo(
     () =>
@@ -2016,6 +2135,7 @@ export default function App() {
             onChangeTab={setWatchlistCategoryTab}
             onToggleWatch={handleToggleWatch}
             onUnwatch={handleUnwatch}
+            onReorderWatched={handleReorderWatched}
             onAddCustomStockAndWatch={handleAddCustomStockAndWatch}
             onRequestStockQuotes={handleRequestStockQuotes}
             onGoToMarkets={(tab) => {
@@ -2044,6 +2164,7 @@ export default function App() {
               onAddPerson={handleAddPerson}
               onUpdatePerson={handleUpdatePerson}
               onDeletePerson={handleDeletePerson}
+              onReorderPeople={handleReorderPeople}
               onSetPrivacyPin={handleSetPrivacyPin}
               onSetPrivacyPasswordless={handleSetPrivacyPasswordless}
               onSetPortfolioHidden={handleSetPortfolioHidden}
@@ -2056,12 +2177,12 @@ export default function App() {
             {/* TOP PANEL: Varlık Cinsi Selector + Half-Donut Chart + Collapsible Summary */}
             <section
               id="portfolio-summary"
-              className="rounded-2xl bg-white dark:bg-[#121824] border border-slate-200/80 dark:border-[#1F293B] p-5 sm:p-6"
+              className="rounded-2xl bg-white dark:bg-[#121824] border border-slate-200/80 dark:border-[#1F293B] p-4 sm:p-6"
             >
           {/* Half-Donut Chart */}
           <div className="pt-1 pb-2">
             <HalfDonutChart
-              assets={summary.assets}
+              assets={renderedPortfolioAssets}
               baseUnit={settings.activeBaseUnit}
               totalValueInBase={summary.totalValueInBase}
               totalProfitLossInBase={summary.totalProfitLossInBase}
@@ -2083,26 +2204,26 @@ export default function App() {
                 onClick={() => setSummaryDetailsOpen((prev) => !prev)}
                 aria-expanded={summaryDetailsOpen}
                 aria-controls="summary-details-panel"
-                className="flex-1 min-w-0 min-h-[48px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 bg-slate-50/80 hover:bg-slate-100/90 dark:bg-[#0E141F] dark:hover:bg-[#161F30] border border-slate-200/70 dark:border-[#1E293D] transition-colors cursor-pointer"
+                className="flex-1 min-w-0 min-h-[52px] px-3.5 py-2 rounded-xl flex items-center justify-between gap-2 bg-slate-50/80 hover:bg-slate-100/90 dark:bg-[#0E141F] dark:hover:bg-[#161F30] border border-slate-200/70 dark:border-[#1E293D] transition-colors cursor-pointer"
               >
                 <div className="flex flex-col text-left min-w-0">
-                  <span className="text-xs sm:text-[13px] font-semibold text-slate-700 dark:text-[#E2E8F0] inline-flex items-center gap-1.5">
+                  <span className="text-[14.5px] sm:text-[15px] font-semibold text-slate-800 dark:text-[#F1F5F9] inline-flex items-center gap-1.5">
                     <span>Portföy Özeti</span>
                     {firstAnomalyTarget && (
                       <span
                         title="Olağandışı alış birim fiyatı tespit edildi"
                         className="inline-flex items-center text-amber-600 dark:text-amber-400"
                       >
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
                       </span>
                     )}
                   </span>
-                  <span className="text-[11px] font-normal text-slate-500 dark:text-[#8494AB] truncate">
+                  <span className="text-[12.5px] font-normal text-slate-500 dark:text-[#94A3B8] truncate">
                     (Kâr / Zarar, Kıyas & Enflasyon)
                   </span>
                 </div>
 
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-[#8494AB] shrink-0">
+                <span className="inline-flex items-center gap-1 text-[13px] font-medium text-slate-500 dark:text-[#94A3B8] shrink-0">
                   <span className="hidden sm:inline">
                     {summaryDetailsOpen ? 'Gizle' : 'Aç'}
                   </span>
@@ -2127,7 +2248,7 @@ export default function App() {
             {summaryDetailsOpen && (
               <div
                 id="summary-details-panel"
-                className="mt-3.5 space-y-3 text-xs sm:text-[13px]"
+                className="mt-4 space-y-3.5 text-[14px] sm:text-[15px]"
               >
                 {firstAnomalyTarget && (
                   <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300">
@@ -2156,64 +2277,64 @@ export default function App() {
                 {summary.assets.length > 0 && (
                   <div className="space-y-3">
                     {/* 0. Toplam Varlık Karşılığı */}
-                    <div className="space-y-0.5">
-                      <div className="text-xs font-medium text-slate-500 dark:text-[#8494AB]">
+                    <div className="space-y-1">
+                      <div className="text-[13.5px] font-medium text-slate-500 dark:text-[#94A3B8]">
                         Toplam Varlık Karşılığı{' '}
-                        <span className="text-[11px] font-num text-slate-400 dark:text-[#64748B]">
+                        <span className="text-[12.5px] font-num text-slate-500 dark:text-[#94A3B8]">
                           ({summary.assets.length} varlık ·{' '}
                           {BASE_UNITS[settings.activeBaseUnit].shortLabel})
                         </span>
                       </div>
                       <div
                         id="total-portfolio-value"
-                        className="font-num text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]"
+                        className="font-num text-[22px] sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]"
                       >
                         {formatBaseAmount(summary.totalValueInBase, settings.activeBaseUnit)}
                       </div>
                     </div>
 
                     {/* 1. Toplam Kâr / Zarar: Alım Maliyeti, Güncel Değer, Nominal K/Z & Varlık Kırılımı */}
-                    <div className="space-y-2.5 pt-2.5 border-t border-slate-100 dark:border-[#1A2334]">
-                      <div className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]">
+                    <div className="space-y-2.5 pt-3 border-t border-slate-100 dark:border-[#1A2334]">
+                      <div className="text-[14.5px] font-semibold text-slate-800 dark:text-[#F1F5F9]">
                         Toplam Kâr / Zarar
                       </div>
 
-                      <div className="space-y-1.5">
+                      <div className="space-y-2">
                         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
-                          <span className="text-slate-500 dark:text-[#8494AB]">
+                          <span className="text-slate-600 dark:text-[#94A3B8]">
                             Alım Maliyeti{' '}
                             {purchaseDateRangeLabel && (
-                              <span className="text-[11px] font-num text-slate-400 dark:text-[#64748B]">
+                              <span className="text-[12.5px] font-num text-slate-500 dark:text-[#8494AB]">
                                 ({purchaseDateRangeLabel})
                               </span>
                             )}
                           </span>
-                          <span className="font-num font-semibold text-slate-800 dark:text-[#E2E8F0] whitespace-nowrap">
+                          <span className="font-num font-semibold text-[15px] text-slate-900 dark:text-[#F1F5F9] whitespace-nowrap">
                             {formatBaseAmount(summary.totalCostInBase, settings.activeBaseUnit)}
                           </span>
                         </div>
 
                         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
-                          <span className="text-slate-500 dark:text-[#8494AB]">
+                          <span className="text-slate-600 dark:text-[#94A3B8]">
                             Güncel Değer{' '}
-                            <span className="text-[11px] font-num text-slate-400 dark:text-[#64748B]">
+                            <span className="text-[12.5px] font-num text-slate-500 dark:text-[#8494AB]">
                               ({formatDateTR(market.effectiveDate || getTodayISO())})
                             </span>
                           </span>
-                          <span className="font-num font-semibold text-slate-800 dark:text-[#E2E8F0] whitespace-nowrap">
+                          <span className="font-num font-semibold text-[15px] text-slate-900 dark:text-[#F1F5F9] whitespace-nowrap">
                             {formatBaseAmount(summary.totalValueInBase, settings.activeBaseUnit)}
                           </span>
                         </div>
 
-                        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 pt-1 border-t border-slate-100/80 dark:border-[#1A2334]/80">
-                          <span className="font-medium text-slate-600 dark:text-[#CBD5E1]">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 pt-1.5 border-t border-slate-100/80 dark:border-[#1A2334]/80">
+                          <span className="font-medium text-slate-700 dark:text-[#CBD5E1]">
                             Kâr / Zarar{' '}
-                            <span className="text-[11px] font-normal text-slate-400 dark:text-[#64748B]">
+                            <span className="text-[12.5px] font-normal text-slate-500 dark:text-[#94A3B8]">
                               (Enflasyon öncesi)
                             </span>
                           </span>
                           <span
-                            className={`font-num font-bold flex flex-wrap items-baseline gap-x-1.5 ${
+                            className={`font-num text-[15px] font-bold flex flex-wrap items-baseline gap-x-1.5 ${
                               isTotalPositive
                                 ? 'text-[#0D9466] dark:text-[#10B981]'
                                 : 'text-[#DC2626] dark:text-[#EF4444]'
@@ -2233,14 +2354,14 @@ export default function App() {
 
                         {settings.showInflation && !summary.isMetalBase && (
                           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
-                            <span className="font-medium text-slate-600 dark:text-[#CBD5E1]">
+                            <span className="font-medium text-slate-700 dark:text-[#CBD5E1]">
                               Kâr / Zarar{' '}
-                              <span className="text-[11px] font-normal text-slate-400 dark:text-[#64748B]">
+                              <span className="text-[12.5px] font-normal text-slate-500 dark:text-[#94A3B8]">
                                 (Enflasyon sonrası)
                               </span>
                             </span>
                             <span
-                              className={`font-num font-bold flex flex-wrap items-baseline gap-x-1.5 ${
+                              className={`font-num text-[15px] font-bold flex flex-wrap items-baseline gap-x-1.5 ${
                                 isTotalRealPositive
                                   ? 'text-[#0D9466] dark:text-[#10B981]'
                                   : 'text-[#DC2626] dark:text-[#EF4444]'
@@ -2265,33 +2386,33 @@ export default function App() {
                         id="summary-asset-breakdown"
                         className="rounded-xl bg-slate-50/80 dark:bg-[#0E141F] border border-slate-200/60 dark:border-[#1B2435] px-3 py-2.5 space-y-2"
                       >
-                        <div className="text-[11px] font-medium text-slate-400 dark:text-[#64748B]">
+                        <div className="text-[13px] font-semibold text-slate-500 dark:text-[#94A3B8]">
                           Varlık Bazlı Durum
                         </div>
-                        {summary.assets.map((av) => {
+                        {renderedPortfolioAssets.map((av) => {
                           const isAssetPos = av.profitLossInBase >= 0;
                           return (
                             <button
                               key={av.asset.id}
                               type="button"
                               onClick={() => setSelectedDetailAssetId(av.asset.id)}
-                              className={`w-full text-left space-y-0.5 rounded-xl bg-white dark:bg-[#121824] border px-2.5 py-2 hover:brightness-[0.985] dark:hover:brightness-105 transition-all cursor-pointer ${getPerformanceCardTint(
+                              className={`w-full text-left space-y-1 rounded-xl bg-white dark:bg-[#121824] border px-3 py-2.5 hover:brightness-[0.985] dark:hover:brightness-105 transition-all cursor-pointer ${getPerformanceCardTint(
                                 av.profitLossInBase
                               )}`}
                             >
-                              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[12px]">
-                                <span className="inline-flex items-center gap-2 text-slate-700 dark:text-[#E2E8F0] min-w-0">
+                              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[14px]">
+                                <span className="inline-flex items-center gap-2 text-slate-800 dark:text-[#F1F5F9] min-w-0">
                                   <span
-                                    className="w-2 h-2 rounded-full shrink-0"
+                                    className="w-2.5 h-2.5 rounded-full shrink-0"
                                     style={{ backgroundColor: av.asset.color }}
                                     aria-hidden="true"
                                   />
-                                  <span className="font-medium break-words">{av.asset.name}</span>
+                                  <span className="font-semibold break-words">{av.asset.name}</span>
                                 </span>
                                 <span
-                                  className={`font-num font-semibold whitespace-nowrap ${
+                                  className={`font-num font-bold whitespace-nowrap ${
                                     av.profitLossInBase === 0
-                                      ? 'text-slate-500 dark:text-[#8494AB]'
+                                      ? 'text-slate-500 dark:text-[#94A3B8]'
                                       : isAssetPos
                                       ? 'text-[#0D9466] dark:text-[#10B981]'
                                       : 'text-[#DC2626] dark:text-[#EF4444]'
@@ -2301,12 +2422,12 @@ export default function App() {
                                     av.profitLossInBase,
                                     settings.activeBaseUnit
                                   )}{' '}
-                                  <span className="text-[11px] opacity-85">
+                                  <span className="text-[13px] opacity-90">
                                     ({formatSignedPercent(av.profitLossPct)})
                                   </span>
                                 </span>
                               </div>
-                              <div className="pl-4 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-num text-slate-400 dark:text-[#64748B]">
+                              <div className="pl-4.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-num text-slate-500 dark:text-[#94A3B8]">
                                 <span>
                                   Alım:{' '}
                                   {formatBaseAmount(av.totalCostInBase, settings.activeBaseUnit)}
@@ -2327,37 +2448,33 @@ export default function App() {
                     </div>
 
                     {/* 2. Plain-Turkish "Bunun Yerine Ne Alsaydım?" Comparison */}
-                    <div className="space-y-2 pt-2.5 border-t border-slate-100 dark:border-[#1A2334]">
+                    <div className="space-y-2.5 pt-3 border-t border-slate-100 dark:border-[#1A2334]">
                       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                        <label
-                          htmlFor="quick-benchmark-select"
-                          className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
-                        >
+                        <span className="text-[14.5px] font-semibold text-slate-800 dark:text-[#F1F5F9]">
                           Bunun Yerine Ne Alsaydım?
-                        </label>
+                        </span>
                         <div className="flex items-center gap-1.5">
-                          <select
+                          <AppSelect
                             id="quick-benchmark-select"
                             value={settings.benchmarkType}
-                            onChange={(e) =>
-                              handleQuickBenchmarkChange(e.target.value as BenchmarkType)
-                            }
-                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-xs font-medium text-slate-800 dark:text-[#E2E8F0] focus:outline-none focus:border-[#B88926] dark:focus:border-[#D4A853] cursor-pointer"
-                          >
-                            {BENCHMARK_OPTIONS.map((opt) => (
-                              <option key={opt.id} value={opt.id}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
+                            ariaLabel="Kıyaslama ölçüsü seçin"
+                            menuTitle="Bunun Yerine Ne Alsaydım?"
+                            minMenuWidth={220}
+                            options={BENCHMARK_OPTIONS.map((opt) => ({
+                              value: opt.id,
+                              label: opt.label,
+                            }))}
+                            onChange={(val) => handleQuickBenchmarkChange(val as BenchmarkType)}
+                            buttonClassName="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-[13.5px] font-semibold text-slate-800 dark:text-[#F1F5F9]"
+                          />
                           <button
                             type="button"
                             onClick={() => setSettingsOpen(true)}
                             title="Kıyaslama ve enflasyon ayarlarını düzenle"
                             aria-label="Kıyaslama ve enflasyon ayarlarını düzenle"
-                            className="min-w-[30px] min-h-[30px] inline-flex items-center justify-center rounded-lg text-[#9E741D] dark:text-[#D4A853] hover:bg-slate-100 dark:hover:bg-[#1E293D] transition-colors cursor-pointer"
+                            className="min-w-[34px] min-h-[34px] inline-flex items-center justify-center rounded-lg text-[#9E741D] dark:text-[#D4A853] hover:bg-slate-100 dark:hover:bg-[#1E293D] transition-colors cursor-pointer"
                           >
-                            <Pencil className="w-3.5 h-3.5" />
+                            <Pencil className="w-4 h-4" />
                           </button>
                         </div>
                       </div>
@@ -2442,7 +2559,7 @@ export default function App() {
                             </div>
 
                             {!isBenchEqual && (
-                              <p className="text-[11px] leading-relaxed text-slate-500 dark:text-[#8494AB]">
+                              <p className="text-[13px] leading-relaxed text-slate-600 dark:text-[#94A3B8]">
                                 {isTotalBenchPositive
                                   ? `İyi ki mevcut yatırımlarınızı seçmişsiniz; tüm paranızla sadece ${plainBenchmark.verbPhrase} bugün ${formatBaseAmount(
                                       Math.abs(summary.totalBenchmarkDiffInBase),
@@ -2460,14 +2577,14 @@ export default function App() {
                     </div>
 
                     {showBenchmark && summary.hasBenchmarkWarning && summary.benchmarkWarningText && (
-                      <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 px-3 py-2 flex items-start gap-2 text-[11.5px] text-amber-800 dark:text-amber-300">
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 px-3 py-2.5 flex items-start gap-2 text-[13px] text-amber-800 dark:text-amber-300">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                         <span>{summary.benchmarkWarningText}</span>
                       </div>
                     )}
 
                     {showBenchmark && !summary.hasBenchmarkWarning && summary.benchmarkUsesReferenceData && (
-                      <p className="text-[11px] text-slate-400 dark:text-[#64748B]">
+                      <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                         Geçmiş tarihli altın/gümüş kıyaslamasında tarihsel referans ons fiyatları
                         kullanıldı.
                       </p>
@@ -2475,18 +2592,18 @@ export default function App() {
 
                     {/* 3. Plain-Turkish Inflation & Real Purchasing Power (Existing Portfolio) */}
                     {settings.showInflation ? (
-                      <div className="space-y-2 pt-2.5 border-t border-slate-100 dark:border-[#1A2334]">
-                        <div className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]">
+                      <div className="space-y-2.5 pt-3 border-t border-slate-100 dark:border-[#1A2334]">
+                        <div className="text-[14.5px] font-semibold text-slate-800 dark:text-[#F1F5F9]">
                           Enflasyon Sonrası Gerçek Durum
                         </div>
 
                         {summary.isMetalBase ? (
-                          <div className="space-y-1.5">
+                          <div className="space-y-2">
                             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                              <span className="inline-flex flex-wrap items-center gap-1.5 text-slate-500 dark:text-[#8494AB]">
+                              <span className="inline-flex flex-wrap items-center gap-1.5 text-slate-600 dark:text-[#94A3B8]">
                                 <span>
                                   Enflasyon:{' '}
-                                  <span className="text-[11px] font-num text-slate-400 dark:text-[#64748B]">
+                                  <span className="text-[12.5px] font-num text-slate-500 dark:text-[#8494AB]">
                                     (
                                     {settings.inflationMode === 'source'
                                       ? `${summary.effectiveInflationCurrency} · %${summary.effectiveInflationPct.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`
@@ -2503,11 +2620,11 @@ export default function App() {
                                   title="Enflasyon kaynağını veya oranını düzenle"
                                   className="p-0.5 rounded text-[#9E741D] dark:text-[#D4A853] hover:opacity-80 cursor-pointer"
                                 >
-                                  <Pencil className="w-3 h-3" />
+                                  <Pencil className="w-3.5 h-3.5" />
                                 </button>
                               </span>
                               <span
-                                className={`font-num font-semibold whitespace-nowrap ${
+                                className={`font-num text-[15px] font-semibold whitespace-nowrap ${
                                   summary.referenceInflationLossInInflCur < 0
                                     ? 'text-[#DC2626] dark:text-[#EF4444]'
                                     : 'text-slate-700 dark:text-[#CBD5E1]'
@@ -2521,10 +2638,10 @@ export default function App() {
                             </div>
 
                             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                              <span className="text-slate-600 dark:text-[#94A3B8]">
+                              <span className="text-slate-700 dark:text-[#CBD5E1]">
                                 Bugünkü Paranızın Gerçek Alım Gücü ({summary.effectiveInflationCurrency})
                               </span>
-                              <span className="font-num font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
+                              <span className="font-num text-[15px] font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
                                 {formatCurrencyAmount(
                                   summary.referenceRealValueInInflCur,
                                   summary.effectiveInflationCurrency
@@ -2532,19 +2649,19 @@ export default function App() {
                               </span>
                             </div>
 
-                            <p className="text-[11px] leading-relaxed text-slate-400 dark:text-[#64748B]">
+                            <p className="text-[13px] leading-relaxed text-slate-500 dark:text-[#94A3B8]">
                               Altın ve gümüş gram/ons olarak erimez; bu yüzden alım gücü referans
                               para birimi ({summary.effectiveInflationCurrency}) üzerinden
                               gösterilir.
                             </p>
                           </div>
                         ) : (
-                          <div className="space-y-1.5">
+                          <div className="space-y-2">
                             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                              <span className="inline-flex flex-wrap items-center gap-1.5 text-slate-500 dark:text-[#8494AB]">
+                              <span className="inline-flex flex-wrap items-center gap-1.5 text-slate-600 dark:text-[#94A3B8]">
                                 <span>
                                   Enflasyon:{' '}
-                                  <span className="text-[11px] font-num text-slate-400 dark:text-[#64748B]">
+                                  <span className="text-[12.5px] font-num text-slate-500 dark:text-[#8494AB]">
                                     (
                                     {settings.inflationMode === 'source'
                                       ? `${summary.effectiveInflationCurrency} · %${summary.effectiveInflationPct.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`
@@ -2561,11 +2678,11 @@ export default function App() {
                                   title="Enflasyon kaynağını veya oranını düzenle"
                                   className="p-0.5 rounded text-[#9E741D] dark:text-[#D4A853] hover:opacity-80 cursor-pointer"
                                 >
-                                  <Pencil className="w-3 h-3" />
+                                  <Pencil className="w-3.5 h-3.5" />
                                 </button>
                               </span>
                               <span
-                                className={`font-num font-semibold whitespace-nowrap ${
+                                className={`font-num text-[15px] font-semibold whitespace-nowrap ${
                                   summary.totalInflationLossInBase < 0
                                     ? 'text-[#DC2626] dark:text-[#EF4444]'
                                     : 'text-slate-700 dark:text-[#CBD5E1]'
@@ -2579,10 +2696,10 @@ export default function App() {
                             </div>
 
                             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                              <span className="text-slate-600 dark:text-[#94A3B8]">
+                              <span className="text-slate-700 dark:text-[#CBD5E1]">
                                 Bugünkü Paranızın Gerçek Alım Gücü
                               </span>
-                              <span className="font-num font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
+                              <span className="font-num text-[15px] font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
                                 {formatBaseAmount(
                                   summary.totalRealValueInBase,
                                   settings.activeBaseUnit
@@ -2590,12 +2707,12 @@ export default function App() {
                               </span>
                             </div>
 
-                            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 pt-1 border-t border-slate-100/80 dark:border-[#1A2334]/80">
-                              <span className="font-medium text-slate-600 dark:text-[#CBD5E1]">
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 pt-1.5 border-t border-slate-100/80 dark:border-[#1A2334]/80">
+                              <span className="font-medium text-slate-700 dark:text-[#CBD5E1]">
                                 Enflasyon Düştükten Sonra Net Kâr / Zarar
                               </span>
                               <span
-                                className={`font-num font-bold flex flex-wrap items-baseline gap-x-1.5 ${
+                                className={`font-num text-[15px] font-bold flex flex-wrap items-baseline gap-x-1.5 ${
                                   isTotalRealPositive
                                     ? 'text-[#0D9466] dark:text-[#10B981]'
                                     : 'text-[#DC2626] dark:text-[#EF4444]'
@@ -2613,7 +2730,7 @@ export default function App() {
                               </span>
                             </div>
 
-                            <p className="text-[11px] leading-relaxed text-slate-500 dark:text-[#8494AB]">
+                            <p className="text-[13px] leading-relaxed text-slate-600 dark:text-[#94A3B8]">
                               {isTotalRealPositive
                                 ? `Enflasyona yenilmediniz: fiyat artışları düşüldükten sonra gerçek alım gücünüz ${formatBaseAmount(
                                     summary.totalRealProfitLossInBase,
@@ -2628,14 +2745,14 @@ export default function App() {
                         )}
                       </div>
                     ) : (
-                      <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-[#8494AB]">
+                      <div className="flex items-center justify-between gap-2 text-[13.5px] text-slate-500 dark:text-[#94A3B8]">
                         <span>Enflasyon hesabı kapalı</span>
                         <button
                           type="button"
                           onClick={() => setSettingsOpen(true)}
-                          className="inline-flex items-center gap-1 text-[#9E741D] dark:text-[#D4A853] font-medium hover:underline cursor-pointer"
+                          className="inline-flex items-center gap-1 text-[#9E741D] dark:text-[#D4A853] font-semibold hover:underline cursor-pointer"
                         >
-                          <Pencil className="w-3 h-3" />
+                          <Pencil className="w-3.5 h-3.5" />
                           <span>Enflasyon Ayarla</span>
                         </button>
                       </div>
@@ -2644,7 +2761,7 @@ export default function App() {
                 )}
 
                 {/* Quiet Market Data Freshness Line */}
-                <div className="pt-3 border-t border-slate-100 dark:border-[#1A2334] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 dark:text-[#64748B]">
+                <div className="pt-3 border-t border-slate-100 dark:border-[#1A2334] flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                   <span>
                     Kaynak: {market.source}
                     {market.isCachedFallback ? ' (Önbellek)' : ''}
@@ -2671,12 +2788,12 @@ export default function App() {
               id="empty-portfolio-state"
               className="rounded-2xl bg-white dark:bg-[#121824] border border-slate-200/80 dark:border-[#1F293B] px-6 py-12 text-center"
             >
-              <p className="text-sm sm:text-base font-medium text-slate-700 dark:text-[#CBD5E1]">
+              <p className="text-base font-medium text-slate-700 dark:text-[#CBD5E1]">
                 {portfolioPeople.length > 1 && activePersonObj
                   ? `${activePersonObj.name} için henüz kayıtlı varlık bulunmuyor.`
                   : 'Portföyünüzde henüz kayıtlı varlık bulunmuyor.'}
               </p>
-              <p className="mt-1.5 text-xs sm:text-sm text-slate-500 dark:text-[#8494AB] max-w-md mx-auto">
+              <p className="mt-2 text-sm text-slate-500 dark:text-[#94A3B8] max-w-md mx-auto">
                 Döviz, altın, gümüş veya hisse/ETF eklemek için sağ alttaki{' '}
                 <strong className="text-[#9E741D] dark:text-[#D4A853]">+</strong> butonuna dokunun.
               </p>
@@ -2684,14 +2801,14 @@ export default function App() {
           ) : (
             <div className="rounded-2xl bg-white dark:bg-[#121824] border border-slate-200/80 dark:border-[#1F293B]">
               {/* Column Header Row */}
-              <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-slate-200/80 dark:border-[#1E293D] bg-slate-50/70 dark:bg-[#0E131D]/60 rounded-t-2xl text-xs font-semibold text-slate-500 dark:text-[#8494AB]">
+              <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-slate-200/80 dark:border-[#1E293D] bg-slate-50/70 dark:bg-[#0E131D]/60 rounded-t-2xl text-[13.5px] sm:text-sm font-semibold text-slate-600 dark:text-[#94A3B8]">
                 <span>Varlık Adı / Kur</span>
                 <span>Miktar / Adet</span>
               </div>
 
               {/* Asset Rows */}
               <div className="divide-y divide-slate-100 dark:divide-[#1B2435]">
-                {summary.assets.map((valuation) => (
+                {renderedPortfolioAssets.map((valuation) => (
                   <AssetListRow
                     key={valuation.asset.id}
                     valuation={valuation}
@@ -2704,6 +2821,14 @@ export default function App() {
                     ownerName={
                       effectiveSelectedPersonId === ALL_PEOPLE_ID && portfolioPeople.length > 1
                         ? personNameById.get(valuation.asset.personId || DEFAULT_PERSON_ID)
+                        : undefined
+                    }
+                    rowRef={registerPortfolioItemRef(valuation.asset.id)}
+                    isDragging={draggingPortfolioAssetId === valuation.asset.id}
+                    suppressClick={wasPortfolioRecentlyDragged}
+                    dragHandleProps={
+                      renderedPortfolioAssets.length > 1
+                        ? getPortfolioHandleProps(valuation.asset.id)
                         : undefined
                     }
                     onHover={setHoveredAssetId}

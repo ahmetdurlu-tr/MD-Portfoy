@@ -2,13 +2,20 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
+  GripVertical,
   Loader2,
   Plus,
   Search,
   Trash2,
   TrendingUp,
 } from 'lucide-react';
-import { ASSET_CATALOG, TROY_OZ_TO_GRAM } from '../data/assetCatalog';
+import {
+  ASSET_CATALOG,
+  StockRegionFilter,
+  TROY_OZ_TO_GRAM,
+  getStockRegion,
+} from '../data/assetCatalog';
+import { usePointerReorder } from '../hooks/usePointerReorder';
 import { FALLBACK_RATES_USD, sanitizeRates } from '../services/marketData';
 import { getSafeRatePerUsd } from '../services/valuation';
 import {
@@ -37,6 +44,8 @@ export type MarketQuoteUnit =
   | 'GBP'
   | 'CHF'
   | 'JPY'
+  | 'CNY'
+  | 'RUB'
   | 'CAD'
   | 'AUD'
   | 'XAU-GR'
@@ -64,6 +73,8 @@ export const MARKET_QUOTE_UNIT_OPTIONS: MarketQuoteUnitOption[] = [
   { id: 'GBP', code: 'GBP', label: 'İngiliz Sterlini', shortLabel: 'GBP', group: 'other' },
   { id: 'CHF', code: 'CHF', label: 'İsviçre Frangı', shortLabel: 'CHF', group: 'other' },
   { id: 'JPY', code: 'JPY', label: 'Japon Yeni', shortLabel: 'JPY', group: 'other' },
+  { id: 'CNY', code: 'CNY', label: 'Çin Yuanı', shortLabel: 'CNY', group: 'other' },
+  { id: 'RUB', code: 'RUB', label: 'Rus Rublesi', shortLabel: 'RUB', group: 'other' },
   { id: 'CAD', code: 'CAD', label: 'Kanada Doları', shortLabel: 'CAD', group: 'other' },
   { id: 'AUD', code: 'AUD', label: 'Avustralya Doları', shortLabel: 'AUD', group: 'other' },
   {
@@ -168,6 +179,7 @@ interface MarketPricesViewProps {
   onChangeTab: (tab: AssetCategory) => void;
   onToggleWatch: (asset: CatalogAsset) => void;
   onUnwatch: (assetId: string) => void;
+  onReorderWatched?: (orderedCategoryIds: string[]) => void;
   onAddCustomStockAndWatch: (symbol: string) => void;
   onRequestStockQuotes: (symbols: string[]) => void;
   onGoToMarkets?: (tab: AssetCategory) => void;
@@ -207,6 +219,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   onChangeTab,
   onToggleWatch,
   onUnwatch,
+  onReorderWatched,
   onAddCustomStockAndWatch,
   onRequestStockQuotes,
   onGoToMarkets,
@@ -235,6 +248,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const [unitMenuAlignLeft, setUnitMenuAlignLeft] = useState(false);
   const unitMenuRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [stockRegion, setStockRegion] = useState<StockRegionFilter>('all');
   const [historyAsset, setHistoryAsset] = useState<CatalogAsset | null>(null);
   const attemptedStockKeysRef = useRef<Set<string>>(new Set());
 
@@ -304,12 +318,22 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     return counts;
   }, [allCatalogAssets, watchedSet]);
 
-  // Items displayed in current mode & tab
+  // Items displayed in current mode & tab:
+  // - Markets: Döviz & Hisse & ETF sorted A -> Z
+  // - Watchlist: ordered strictly by user's custom watchedAssetIds order (drag-and-drop reorderable)
   const visibleItems = useMemo(() => {
     const q = normalizeTurkishSearch(searchQuery.trim());
-    return allCatalogAssets.filter((item) => {
+    const filtered = allCatalogAssets.filter((item) => {
       if (item.category !== activeTab) return false;
       if (mode === 'watchlist' && !watchedSet.has(item.id)) return false;
+      if (
+        mode === 'markets' &&
+        activeTab === 'stock' &&
+        stockRegion !== 'all' &&
+        getStockRegion(item) !== stockRegion
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         normalizeTurkishSearch(item.name).includes(q) ||
@@ -317,7 +341,49 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         (item.exchange && normalizeTurkishSearch(item.exchange).includes(q))
       );
     });
-  }, [allCatalogAssets, activeTab, mode, watchedSet, searchQuery]);
+
+    if (mode === 'watchlist') {
+      const orderIndex = new Map<string, number>();
+      watchedAssetIds.forEach((id, idx) => orderIndex.set(id, idx));
+      return [...filtered].sort(
+        (a, b) => (orderIndex.get(a.id) ?? 9999) - (orderIndex.get(b.id) ?? 9999)
+      );
+    }
+
+    return [...filtered].sort((a, b) =>
+      a.name.localeCompare(b.name, 'tr-TR', { sensitivity: 'base' })
+    );
+  }, [allCatalogAssets, activeTab, mode, watchedSet, watchedAssetIds, searchQuery, stockRegion]);
+
+  const canReorderWatchlist =
+    mode === 'watchlist' &&
+    Boolean(onReorderWatched) &&
+    searchQuery.trim().length === 0 &&
+    visibleItems.length > 1;
+
+  const visibleItemIds = useMemo(() => visibleItems.map((i) => i.id), [visibleItems]);
+
+  const {
+    orderedIds: reorderedWatchIds,
+    draggingId: draggingWatchId,
+    wasRecentlyDragged,
+    registerItemRef: registerWatchRowRef,
+    getHandleProps: getWatchHandleProps,
+  } = usePointerReorder({
+    itemIds: visibleItemIds,
+    onReorder: (nextIds) => {
+      onReorderWatched?.(nextIds);
+    },
+    disabled: !canReorderWatchlist,
+  });
+
+  const renderedItems = useMemo(() => {
+    if (!canReorderWatchlist) return visibleItems;
+    const byId = new Map(visibleItems.map((item) => [item.id, item]));
+    return reorderedWatchIds
+      .map((id) => byId.get(id))
+      .filter((item): item is CatalogAsset => Boolean(item));
+  }, [canReorderWatchlist, visibleItems, reorderedWatchIds]);
 
   // Auto-fetch missing stock quotes whenever the Hisse & ETF tab is visible
   useEffect(() => {
@@ -641,16 +707,16 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   onChangeTab(tab.id);
                   setSearchQuery('');
                 }}
-                className={`min-h-[40px] px-2.5 py-2 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                className={`min-h-[42px] px-2.5 py-2 rounded-lg text-[13.5px] sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
                   active
                     ? 'bg-white dark:bg-[#1E293D] text-[#9E741D] dark:text-[#D4A853] shadow-xs'
-                    : 'text-slate-600 dark:text-[#8494AB] hover:text-slate-900 dark:hover:text-white'
+                    : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <span>{tab.label}</span>
                 {mode === 'watchlist' && (
                   <span
-                    className={`font-num text-[11px] font-semibold px-1.5 py-0.5 rounded-md border leading-none ${
+                    className={`font-num text-xs font-semibold px-1.5 py-0.5 rounded-md border leading-none ${
                       count > 0
                         ? 'border-emerald-500/80 dark:border-emerald-400/80 bg-emerald-500/12 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                         : 'border-emerald-500/40 dark:border-emerald-400/40 bg-emerald-500/[0.05] dark:bg-emerald-500/[0.06] text-emerald-600/80 dark:text-emerald-400/75'
@@ -676,11 +742,47 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 activeTab === 'metal'
                   ? 'Altın veya gümüş ara (Gram, Ata, Çeyrek, Ons)…'
                   : activeTab === 'currency'
-                  ? 'Döviz ara (USD, EUR, TRY, GBP, CHF)…'
-                  : 'Hisse veya ETF ara (IBM, AAPL, VWCE.DE, THYAO.IS)…'
+                  ? 'Döviz ara (USD, EUR, TRY, CNY, RUB)…'
+                  : 'Hisse veya ETF ara (AAPL, NVDA, VWCE.DE, ASML.AS, THYAO.IS)…'
               }
-              className="w-full min-h-[40px] pl-10 pr-4 py-2 rounded-xl bg-slate-50 dark:bg-[#0E141F] border border-slate-200/80 dark:border-[#243046] text-xs sm:text-sm text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#64748B] focus:outline-none focus:border-[#B88926] dark:focus:border-[#D4A853]"
+              className="w-full min-h-[44px] pl-10 pr-4 py-2 rounded-xl bg-slate-50 dark:bg-[#0E141F] border border-slate-200/80 dark:border-[#243046] text-[14px] sm:text-[15px] text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#64748B] focus:outline-none focus:border-[#B88926] dark:focus:border-[#D4A853]"
             />
+          </div>
+        )}
+
+        {/* Region Filter Bar for Stocks & ETFs (Tümü / ABD / Avrupa / BIST) */}
+        {mode === 'markets' && activeTab === 'stock' && (
+          <div
+            role="tablist"
+            aria-label="Borsa bölgesi filtresi"
+            className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-[#0E141F] border border-slate-200/70 dark:border-[#1E293D]"
+          >
+            {(
+              [
+                { id: 'all', label: 'Tümü' },
+                { id: 'us', label: 'ABD' },
+                { id: 'eu', label: 'Avrupa' },
+                { id: 'tr', label: 'BIST' },
+              ] as const
+            ).map((reg) => {
+              const active = stockRegion === reg.id;
+              return (
+                <button
+                  key={reg.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setStockRegion(reg.id)}
+                  className={`min-h-[36px] px-2 py-1.5 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'bg-white dark:bg-[#1E293D] text-[#9E741D] dark:text-[#D4A853] shadow-xs'
+                      : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {reg.label}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -690,23 +792,32 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         id={mode === 'markets' ? 'markets-scroll-list' : 'watchlist-scroll-list'}
         className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-2 pb-4 pr-0.5"
       >
-        {visibleItems.length > 0 ? (
-          visibleItems.map((item) => {
+        {renderedItems.length > 0 ? (
+          renderedItems.map((item) => {
             const isWatched = watchedSet.has(item.id);
             const live = computeLivePrice(item);
             const hasChange = typeof live.changePct === 'number' && Math.abs(live.changePct) >= 0.005;
             const isUp = (live.changePct ?? 0) >= 0;
             const isWatchlistRow = mode === 'watchlist';
+            const isRowDragging = draggingWatchId === item.id;
 
             const cardTint = getPerformanceCardTint(live.changePct);
 
             return (
               <div
                 key={item.id}
+                ref={canReorderWatchlist ? registerWatchRowRef(item.id) : undefined}
                 id={`market-row-${mode}-${item.id}`}
                 role={isWatchlistRow ? 'button' : undefined}
                 tabIndex={isWatchlistRow ? 0 : undefined}
-                onClick={isWatchlistRow ? () => setHistoryAsset(item) : undefined}
+                onClick={
+                  isWatchlistRow
+                    ? () => {
+                        if (wasRecentlyDragged()) return;
+                        setHistoryAsset(item);
+                      }
+                    : undefined
+                }
                 onKeyDown={
                   isWatchlistRow
                     ? (e) => {
@@ -718,33 +829,50 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     : undefined
                 }
                 title={isWatchlistRow ? '5 yıllık, 3 yıllık, 1 yıllık ve 6 aylık grafiği aç' : undefined}
-                className={`rounded-2xl bg-white dark:bg-[#121824] border px-4 py-3 flex items-center justify-between gap-3 transition-colors ${cardTint} ${
+                className={`rounded-2xl bg-white dark:bg-[#121824] border px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2.5 sm:gap-3 transition-colors ${cardTint} ${
                   isWatchlistRow
                     ? 'cursor-pointer hover:border-[#B88926]/65 dark:hover:border-[#D4A853]/65 focus:outline-none focus:ring-2 focus:ring-[#B88926]/50 dark:focus:ring-[#D4A853]/50'
                     : ''
+                } ${
+                  isRowDragging
+                    ? 'relative z-30 ring-2 ring-[#B88926] dark:ring-[#D4A853] shadow-2xl shadow-black/25 select-none'
+                    : ''
                 }`}
               >
+                {/* Drag Handle (Watchlist reorder) */}
+                {canReorderWatchlist && (
+                  <button
+                    type="button"
+                    aria-label={`${item.name} sırasını sürükleyerek değiştir`}
+                    title="Sıralamak için basılı tutup sürükleyin"
+                    {...getWatchHandleProps(item.id)}
+                    className="min-w-[30px] min-h-[40px] -ml-1.5 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-[#9E741D] dark:text-[#64748B] dark:hover:text-[#D4A853] touch-none select-none cursor-grab active:cursor-grabbing shrink-0"
+                  >
+                    <GripVertical className="w-4 h-4" />
+                  </button>
+                )}
+
                 {/* Left: Name & Symbol */}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9] truncate">
+                    <span className="text-[15.5px] sm:text-base font-bold text-slate-900 dark:text-[#F8FAFC] truncate">
                       {item.name}
                     </span>
                     {isWatchlistRow && (
                       <TrendingUp
                         aria-hidden="true"
-                        className="w-3.5 h-3.5 text-[#B88926] dark:text-[#D4A853] shrink-0 opacity-80"
+                        className="w-4 h-4 text-[#B88926] dark:text-[#D4A853] shrink-0 opacity-85"
                       />
                     )}
                   </div>
-                  <div className="text-xs font-num text-slate-500 dark:text-[#8494AB] flex flex-wrap items-center gap-x-1.5 mt-0.5">
+                  <div className="text-[13px] font-num text-slate-600 dark:text-[#94A3B8] flex flex-wrap items-center gap-x-1.5 mt-0.5">
                     <span>{item.symbol}</span>
                     {item.exchange && <span>· {item.exchange}</span>}
                     {item.category === 'metal' && item.pureGramsPerUnit && (
                       <span>· {item.pureGramsPerUnit.toFixed(2)} gr saf</span>
                     )}
                     {isWatchlistRow && (
-                      <span className="text-[11px] text-[#9E741D] dark:text-[#D4A853]/90 font-sans">
+                      <span className="text-[12.5px] text-[#9E741D] dark:text-[#D4A853] font-sans font-medium">
                         · Grafik için dokun
                       </span>
                     )}
@@ -755,26 +883,26 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
                   <div className="text-right">
                     <div
-                      className={`font-num text-sm font-bold whitespace-nowrap ${
+                      className={`font-num text-[15.5px] sm:text-base font-bold whitespace-nowrap ${
                         live.isPending
-                          ? 'text-slate-400 dark:text-[#64748B] text-xs font-medium inline-flex items-center gap-1'
+                          ? 'text-slate-500 dark:text-[#8494AB] text-[13px] font-medium inline-flex items-center gap-1'
                           : 'text-slate-900 dark:text-[#F8FAFC]'
                       }`}
                     >
                       {live.isPending && loadingStocks && (
-                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       )}
                       <span>{live.priceText}</span>
                     </div>
                     <div className="flex items-center justify-end gap-1.5 mt-0.5">
                       {live.secondaryText && (
-                        <span className="text-[11px] font-num text-slate-400 dark:text-[#64748B] whitespace-nowrap">
+                        <span className="text-[12.5px] font-num text-slate-500 dark:text-[#94A3B8] whitespace-nowrap">
                           {live.secondaryText}
                         </span>
                       )}
                       {hasChange && (
                         <span
-                          className={`text-[11px] font-num font-semibold whitespace-nowrap ${
+                          className={`text-[12.5px] font-num font-bold whitespace-nowrap ${
                             isUp
                               ? 'text-[#0D9466] dark:text-[#10B981]'
                               : 'text-[#DC2626] dark:text-[#EF4444]'

@@ -49,7 +49,7 @@ export const VersionFooterButton: React.FC = () => {
 
         <span className="relative z-10 flex flex-col items-center leading-snug">
           <span
-            className={`text-[9.5px] font-bold tracking-[0.13em] uppercase transition-colors ${
+            className={`text-[11px] font-bold tracking-[0.13em] uppercase transition-colors ${
               glowing
                 ? 'text-[#9E741D] dark:text-[#FDE68A]'
                 : 'text-slate-700 dark:text-[#CBD5E1]'
@@ -57,10 +57,10 @@ export const VersionFooterButton: React.FC = () => {
           >
             CODED BY GEMINI
           </span>
-          <span className="text-[9.5px] font-num font-medium text-slate-500 dark:text-[#8494AB]">
+          <span className="text-[11.5px] font-num font-medium text-slate-500 dark:text-[#94A3B8]">
             Yayın Tarihi: {APP_RELEASE_DATE} · {APP_VERSION}
           </span>
-          <span className="text-[9px] font-semibold tracking-widest text-[#9E741D] dark:text-[#D4A853]">
+          <span className="text-[11px] font-semibold tracking-widest text-[#9E741D] dark:text-[#D4A853]">
             -ard-
           </span>
         </span>

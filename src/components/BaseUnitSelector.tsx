@@ -59,7 +59,7 @@ export const BaseUnitSelector: React.FC<BaseUnitSelectorProps> = ({
   return (
     <div id="base-unit-selector" ref={containerRef} className="relative flex flex-col items-end shrink-0">
       {!compact && (
-        <span className="text-xs font-medium text-slate-500 dark:text-[#8494AB] mb-1">
+        <span className="text-[13px] font-medium text-slate-500 dark:text-[#94A3B8] mb-1">
           Varlık Cinsi
         </span>
       )}
@@ -72,16 +72,16 @@ export const BaseUnitSelector: React.FC<BaseUnitSelectorProps> = ({
         aria-expanded={open}
         className={
           compact
-            ? 'min-h-[48px] h-full inline-flex items-center gap-2 rounded-xl px-3 py-1.5 bg-slate-50/80 hover:bg-slate-100/90 dark:bg-[#0E141F] dark:hover:bg-[#161F30] border border-slate-200/70 dark:border-[#1E293D] text-slate-900 dark:text-[#F1F5F9] transition-colors whitespace-nowrap shrink-0 cursor-pointer'
-            : 'min-h-[44px] inline-flex items-center gap-2 rounded-xl px-3.5 py-2 bg-slate-100 hover:bg-slate-200/80 dark:bg-[#1A2232] dark:hover:bg-[#222D42] border border-slate-200 dark:border-[#2A374F] text-slate-900 dark:text-[#F1F5F9] text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer'
+            ? 'min-h-[52px] h-full inline-flex items-center gap-2 rounded-xl px-3.5 py-2 bg-slate-50/80 hover:bg-slate-100/90 dark:bg-[#0E141F] dark:hover:bg-[#161F30] border border-slate-200/70 dark:border-[#1E293D] text-slate-900 dark:text-[#F1F5F9] transition-colors whitespace-nowrap shrink-0 cursor-pointer'
+            : 'min-h-[46px] inline-flex items-center gap-2 rounded-xl px-3.5 py-2 bg-slate-100 hover:bg-slate-200/80 dark:bg-[#1A2232] dark:hover:bg-[#222D42] border border-slate-200 dark:border-[#2A374F] text-slate-900 dark:text-[#F1F5F9] text-[15px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer'
         }
       >
         {compact ? (
           <span className="flex flex-col items-start leading-tight">
-            <span className="text-[10px] font-medium text-slate-500 dark:text-[#8494AB]">
+            <span className="text-[11.5px] font-medium text-slate-500 dark:text-[#94A3B8]">
               Varlık Cinsi
             </span>
-            <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold">
+            <span className="inline-flex items-center gap-1.5 text-[14px] sm:text-[15px] font-bold">
               <span className="font-num text-[#B88926] dark:text-[#D4A853]">{activeMeta.code}</span>
               <span className="hidden sm:inline text-slate-600 dark:text-[#CBD5E1] font-medium">
                 {activeMeta.shortLabel}
@@ -97,7 +97,7 @@ export const BaseUnitSelector: React.FC<BaseUnitSelectorProps> = ({
           </>
         )}
         <ChevronDown
-          className={`w-4 h-4 text-slate-500 dark:text-[#8494AB] transition-transform duration-150 ${
+          className={`w-4 h-4 text-slate-500 dark:text-[#94A3B8] transition-transform duration-150 ${
             open ? 'rotate-180' : ''
           }`}
         />
@@ -109,9 +109,9 @@ export const BaseUnitSelector: React.FC<BaseUnitSelectorProps> = ({
           aria-label="Varlık cinsi seçimi"
           className={`absolute ${
             alignLeft ? 'left-0' : 'right-0'
-          } top-full mt-2 z-40 w-60 max-w-[calc(100vw-2rem)] max-h-[min(20rem,calc(100dvh-14rem))] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-[#141B29] border border-slate-200 dark:border-[#263248] shadow-xl shadow-black/15 dark:shadow-black/50 p-1.5`}
+          } top-full mt-2 z-40 w-64 max-w-[calc(100vw-2rem)] max-h-[min(22rem,calc(100dvh-14rem))] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-[#141B29] border border-slate-200 dark:border-[#263248] shadow-xl shadow-black/15 dark:shadow-black/50 p-1.5`}
         >
-          <div className="px-2.5 py-1.5 text-[11px] font-medium text-slate-500 dark:text-[#8494AB] border-b border-slate-100 dark:border-[#1E293D] mb-1">
+          <div className="px-2.5 py-2 text-xs font-semibold text-slate-500 dark:text-[#94A3B8] border-b border-slate-100 dark:border-[#1E293D] mb-1">
             Gösterim Birimi (Tek Tıkla Geçiş)
           </div>
           {enabledUnits.map((unitId) => {
@@ -135,10 +135,10 @@ export const BaseUnitSelector: React.FC<BaseUnitSelectorProps> = ({
                     onSelectUnit(unitId);
                     setOpen(false);
                   }}
-                  className="flex-1 flex items-center gap-2.5 text-left min-h-[32px] cursor-pointer"
+                  className="flex-1 flex items-center gap-2.5 text-left min-h-[36px] cursor-pointer"
                 >
                   <span
-                    className={`font-num text-xs font-semibold w-14 shrink-0 ${
+                    className={`font-num text-[13.5px] font-bold w-14 shrink-0 ${
                       isSelected
                         ? 'text-[#B88926] dark:text-[#D4A853]'
                         : 'text-slate-700 dark:text-[#CBD5E1]'
@@ -146,11 +146,11 @@ export const BaseUnitSelector: React.FC<BaseUnitSelectorProps> = ({
                   >
                     {meta.code}
                   </span>
-                  <span className="text-sm text-slate-800 dark:text-[#F1F5F9] truncate">
+                  <span className="text-[14.5px] text-slate-800 dark:text-[#F1F5F9] truncate">
                     {meta.shortLabel}
                   </span>
                   {isSelected && (
-                    <Check className="w-3.5 h-3.5 text-[#B88926] dark:text-[#D4A853] ml-auto shrink-0" />
+                    <Check className="w-4 h-4 text-[#B88926] dark:text-[#D4A853] ml-auto shrink-0" />
                   )}
                 </button>
 

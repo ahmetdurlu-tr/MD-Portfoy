@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Database,
   Download,
+  GripVertical,
   Moon,
   RefreshCw,
   Sun,
@@ -12,6 +13,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { usePointerReorder } from '../hooks/usePointerReorder';
 import { StorageDiagnosticsReport } from '../db/legacyMigration';
 import {
   ALL_BASE_UNIT_IDS,
@@ -32,6 +34,7 @@ import {
   MetalDataSource,
   StockDataSource,
 } from '../types/portfolio';
+import { AppSelect } from './AppSelect';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsModalProps {
@@ -101,7 +104,7 @@ const SETTING_HELP: Record<HelpTopicId, HelpContent> = {
     title: 'Varsayılan Varlık Cinsi',
     paragraphs: [
       'Üstteki açılır kutu (örneğin Euro (EUR)), uygulama her açıldığında portföyünüzün hangi para veya altın biriminde açılacağını belirler.',
-      'Alttaki 9 işaretli kutu (XAU, XAU-GR, XAG-GR, EUR, USD, TRY, GBP, CHF, XAG) ise ana ekranın sağ üstündeki hızlı birim değiştirme listesinde hangilerinin görüneceğini açıp kapatır.',
+      'Alttaki 11 işaretli kutu (XAU, XAU-GR, XAG-GR, EUR, USD, TRY, GBP, CHF, CNY, RUB, XAG) ise ana ekranın sağ üstündeki hızlı birim değiştirme listesinde hangilerinin görüneceğini açıp kapatır.',
       'Kullanmadığınız birimleri kapatarak ana ekrandaki listeyi sadeleştirebilirsiniz (en az 2 birim açık kalmalıdır).',
     ],
   },
@@ -963,30 +966,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="select-fx-data-source"
-                    className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1"
-                  >
+                  <span className="block text-[13px] font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5">
                     Döviz Kuru Kaynağı
-                  </label>
-                  <select
+                  </span>
+                  <AppSelect
                     id="select-fx-data-source"
                     value={settings.fxDataSource || 'auto'}
-                    onChange={(e) =>
+                    ariaLabel="Döviz Kuru Kaynağı"
+                    menuTitle="Döviz Kuru Kaynağı"
+                    options={FX_SOURCE_OPTIONS.map((opt) => ({
+                      value: opt.id,
+                      label: opt.label,
+                      sublabel: opt.description,
+                    }))}
+                    onChange={(val) =>
                       onUpdateSettings({
                         ...settings,
-                        fxDataSource: e.target.value as FxDataSource,
+                        fxDataSource: val as FxDataSource,
                       })
                     }
-                    className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-xs sm:text-sm font-medium text-slate-900 dark:text-[#F1F5F9]"
-                  >
-                    {FX_SOURCE_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-[11px] text-slate-500 dark:text-[#8494AB] mt-1">
+                    buttonClassName="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-[14px] sm:text-[15px] font-medium text-slate-900 dark:text-[#F1F5F9]"
+                  />
+                  <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-1">
                     {
                       FX_SOURCE_OPTIONS.find((o) => o.id === (settings.fxDataSource || 'auto'))
                         ?.description
@@ -995,30 +996,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="select-metal-data-source"
-                    className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1"
-                  >
+                  <span className="block text-[13px] font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5">
                     Altın & Gümüş Kaynağı
-                  </label>
-                  <select
+                  </span>
+                  <AppSelect
                     id="select-metal-data-source"
                     value={settings.metalDataSource || 'auto'}
-                    onChange={(e) =>
+                    ariaLabel="Altın ve Gümüş Kaynağı"
+                    menuTitle="Altın & Gümüş Kaynağı"
+                    options={METAL_SOURCE_OPTIONS.map((opt) => ({
+                      value: opt.id,
+                      label: opt.label,
+                      sublabel: opt.description,
+                    }))}
+                    onChange={(val) =>
                       onUpdateSettings({
                         ...settings,
-                        metalDataSource: e.target.value as MetalDataSource,
+                        metalDataSource: val as MetalDataSource,
                       })
                     }
-                    className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-xs sm:text-sm font-medium text-slate-900 dark:text-[#F1F5F9]"
-                  >
-                    {METAL_SOURCE_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-[11px] text-slate-500 dark:text-[#8494AB] mt-1">
+                    buttonClassName="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-[14px] sm:text-[15px] font-medium text-slate-900 dark:text-[#F1F5F9]"
+                  />
+                  <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-1">
                     {
                       METAL_SOURCE_OPTIONS.find(
                         (o) => o.id === (settings.metalDataSource || 'auto'),
@@ -1028,30 +1027,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="select-stock-data-source"
-                    className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1"
-                  >
+                  <span className="block text-[13px] font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5">
                     Hisse & ETF Kaynağı
-                  </label>
-                  <select
+                  </span>
+                  <AppSelect
                     id="select-stock-data-source"
                     value={settings.stockDataSource || 'auto'}
-                    onChange={(e) =>
+                    ariaLabel="Hisse ve ETF Kaynağı"
+                    menuTitle="Hisse & ETF Kaynağı"
+                    options={STOCK_SOURCE_OPTIONS.map((opt) => ({
+                      value: opt.id,
+                      label: opt.label,
+                      sublabel: opt.description,
+                    }))}
+                    onChange={(val) =>
                       onUpdateSettings({
                         ...settings,
-                        stockDataSource: e.target.value as StockDataSource,
+                        stockDataSource: val as StockDataSource,
                       })
                     }
-                    className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-xs sm:text-sm font-medium text-slate-900 dark:text-[#F1F5F9]"
-                  >
-                    {STOCK_SOURCE_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-[11px] text-slate-500 dark:text-[#8494AB] mt-1">
+                    buttonClassName="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-[14px] sm:text-[15px] font-medium text-slate-900 dark:text-[#F1F5F9]"
+                  />
+                  <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-1">
                     {
                       STOCK_SOURCE_OPTIONS.find(
                         (o) => o.id === (settings.stockDataSource || 'auto'),
@@ -1102,11 +1099,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {openTab === 'baseUnit' && (
               <div className="px-4 pb-4 pt-3 border-t border-slate-200/70 dark:border-[#1F2A3E] space-y-3 bg-white/70 dark:bg-[#121824]">
-                <select
+                <AppSelect
                   id="select-default-base-unit"
                   value={settings.defaultBaseUnit}
-                  onChange={(e) => {
-                    const nextDefault = e.target.value as BaseUnitId;
+                  ariaLabel="Varsayılan Varlık Cinsi"
+                  menuTitle="Varsayılan Varlık Cinsi"
+                  options={ALL_BASE_UNIT_IDS.map((id) => ({
+                    value: id,
+                    badge: BASE_UNITS[id].code,
+                    label: BASE_UNITS[id].label,
+                  }))}
+                  onChange={(val) => {
+                    const nextDefault = val as BaseUnitId;
                     const enabled = settings.enabledBaseUnits.includes(nextDefault)
                       ? settings.enabledBaseUnits
                       : [...settings.enabledBaseUnits, nextDefault];
@@ -1117,14 +1121,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       enabledBaseUnits: enabled,
                     });
                   }}
-                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-sm font-medium text-slate-900 dark:text-[#F1F5F9]"
-                >
-                  {ALL_BASE_UNIT_IDS.map((id) => (
-                    <option key={id} value={id}>
-                      {BASE_UNITS[id].label}
-                    </option>
-                  ))}
-                </select>
+                  buttonClassName="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-[14.5px] font-medium text-slate-900 dark:text-[#F1F5F9]"
+                />
 
                 <div className="grid grid-cols-3 gap-2">
                   {ALL_BASE_UNIT_IDS.map((unitId) => {
@@ -1135,23 +1133,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={unitId}
                         type="button"
                         onClick={() => toggleEnabledUnit(unitId)}
-                        className={`min-h-[46px] flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                        className={`min-h-[48px] flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-xl border text-left transition-colors cursor-pointer ${
                           enabled
                             ? 'border-[#B88926] dark:border-[#D4A853] bg-[#B88926]/10 dark:bg-[#D4A853]/12 text-[#9E741D] dark:text-[#D4A853]'
                             : 'border-slate-200 dark:border-[#243046] text-slate-500 dark:text-[#64748B]'
                         }`}
                       >
                         <div className="min-w-0 leading-tight">
-                          <div className="text-xs font-num font-semibold">{meta.code}</div>
-                          <div className="text-[10px] opacity-80 truncate">
+                          <div className="text-[13px] font-num font-bold">{meta.code}</div>
+                          <div className="text-[11.5px] opacity-85 truncate">
                             {meta.label.split(' (')[0]}
                           </div>
                         </div>
-                        {enabled && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        {enabled && <Check className="w-4 h-4 shrink-0" />}
                       </button>
                     );
                   })}
                 </div>
+
+                {settings.enabledBaseUnits.length > 1 && (
+                  <EnabledUnitsOrderList
+                    units={settings.enabledBaseUnits}
+                    defaultUnit={settings.defaultBaseUnit}
+                    onReorder={(nextUnits) =>
+                      onUpdateSettings({
+                        ...settings,
+                        enabledBaseUnits: nextUnits,
+                      })
+                    }
+                  />
+                )}
               </div>
             )}
           </section>
@@ -1491,6 +1502,77 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
         )}
+      </div>
+    </div>
+  );
+};
+
+interface EnabledUnitsOrderListProps {
+  units: BaseUnitId[];
+  defaultUnit: BaseUnitId;
+  onReorder: (nextUnits: BaseUnitId[]) => void;
+}
+
+const EnabledUnitsOrderList: React.FC<EnabledUnitsOrderListProps> = ({
+  units,
+  defaultUnit,
+  onReorder,
+}) => {
+  const { orderedIds, draggingId, registerItemRef, getHandleProps } = usePointerReorder({
+    itemIds: units,
+    disabled: units.length < 2,
+    onReorder: (next) => onReorder(next as BaseUnitId[]),
+  });
+
+  return (
+    <div className="pt-2 border-t border-slate-200/70 dark:border-[#1F2A3E] space-y-1.5">
+      <div className="flex items-center justify-between text-[12px] text-slate-500 dark:text-[#94A3B8]">
+        <span className="font-semibold text-slate-700 dark:text-[#CBD5E1]">
+          Menü Sıralaması
+        </span>
+        <span>Sürükleyerek sıralayın</span>
+      </div>
+      <div className="space-y-1.5">
+        {orderedIds.map((id) => {
+          const unitId = id as BaseUnitId;
+          const meta = BASE_UNITS[unitId];
+          if (!meta) return null;
+          const isBeingDragged = draggingId === unitId;
+          return (
+            <div
+              key={unitId}
+              ref={registerItemRef(unitId)}
+              className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border transition-colors ${
+                isBeingDragged
+                  ? 'border-[#B88926] dark:border-[#D4A853] bg-[#B88926]/14 dark:bg-[#D4A853]/16 shadow-xl shadow-black/20 z-30 relative select-none'
+                  : 'border-slate-200/80 dark:border-[#243046] bg-slate-50/75 dark:bg-[#161E2E]'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  aria-label={`${meta.code} sırasını değiştir`}
+                  title="Sürükleyerek sırayı değiştirin"
+                  {...getHandleProps(unitId)}
+                  className="w-7 h-7 shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:text-[#8494AB] dark:hover:text-[#F1F5F9] hover:bg-slate-200/60 dark:hover:bg-[#233049] cursor-grab active:cursor-grabbing touch-none select-none"
+                >
+                  <GripVertical className="w-4 h-4" />
+                </button>
+                <span className="text-[13px] font-num font-bold text-[#9E741D] dark:text-[#D4A853] shrink-0">
+                  {meta.code}
+                </span>
+                <span className="text-[13px] text-slate-700 dark:text-[#CBD5E1] truncate">
+                  {meta.label.split(' (')[0]}
+                </span>
+              </div>
+              {unitId === defaultUnit && (
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#B88926]/15 dark:bg-[#D4A853]/15 text-[#9E741D] dark:text-[#D4A853] shrink-0">
+                  Varsayılan
+                </span>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

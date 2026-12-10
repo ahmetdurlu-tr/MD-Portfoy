@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowUpDown, ChevronDown, Pencil, Trash2, X } from 'lucide-react';
+import { AppSelect } from './AppSelect';
 import { ALL_BASE_UNIT_IDS, BASE_UNITS } from '../data/assetCatalog';
 import { FALLBACK_RATES_USD, sanitizeRates } from '../services/marketData';
 import {
@@ -235,10 +236,10 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
               aria-hidden="true"
             />
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-[#F1F5F9] leading-snug">
+              <h2 className="text-[17px] sm:text-lg font-bold text-slate-900 dark:text-[#F8FAFC] leading-snug">
                 {asset.name}
               </h2>
-              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-[#8494AB] font-num">
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-slate-600 dark:text-[#94A3B8] font-num">
                 <span>{asset.symbol}</span>
                 {ownerName && (
                   <>
@@ -270,8 +271,8 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
 
         {/* Fixed Toolbar Strip */}
         <div className="shrink-0 px-5 py-3 bg-slate-50 dark:bg-[#0E131D] border-b border-slate-200/80 dark:border-[#1E293D] flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-            <span className="text-slate-500 dark:text-[#8494AB]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px]">
+            <span className="text-slate-600 dark:text-[#94A3B8]">
               Kaynak: {valuation.priceSource}
             </span>
           </div>
@@ -291,7 +292,7 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
                       setExpandedLotIds(next);
                     }
                   }}
-                  className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-[#243046] bg-white dark:bg-[#141B29] text-xs font-medium text-slate-600 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-[#1D273B] whitespace-nowrap cursor-pointer"
+                  className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-[#243046] bg-white dark:bg-[#141B29] text-[13px] font-medium text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-[#1D273B] whitespace-nowrap cursor-pointer"
                 >
                   <span>
                     {orderedLots.every((lv) => Boolean(expandedLotIds[lv.lot.id]))
@@ -305,7 +306,7 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-[#243046] bg-white dark:bg-[#141B29] text-xs font-medium text-slate-600 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-[#1D273B] whitespace-nowrap cursor-pointer"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-[#243046] bg-white dark:bg-[#141B29] text-[13px] font-medium text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-[#1D273B] whitespace-nowrap cursor-pointer"
                 >
                   <ArrowUpDown className="w-3.5 h-3.5" />
                   <span>{sortOrder === 'asc' ? 'Eskiden Yeniye' : 'Yeniden Eskiye'}</span>
@@ -320,7 +321,7 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
           ref={scrollBodyRef}
           className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 space-y-3"
         >
-          <div className="text-xs font-medium text-slate-500 dark:text-[#8494AB]">
+          <div className="text-[13.5px] font-medium text-slate-600 dark:text-[#94A3B8]">
             Parçalı Alım Geçmişi ({orderedLots.length} kayıt · detaylar için dokunun)
           </div>
 
@@ -419,24 +420,24 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
                   }}
                   className="p-3.5 sm:p-4 flex items-center justify-between gap-2 hover:bg-slate-50/70 dark:hover:bg-[#192336]/70 transition-colors cursor-pointer select-none"
                 >
-                  <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span className="font-num text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                      <span className="font-num text-[15.5px] font-bold text-slate-900 dark:text-[#F8FAFC]">
                         {formatDateTR(lot.purchaseDate)}
                       </span>
-                      <span className="text-xs text-slate-400 dark:text-[#64748B]">
+                      <span className="text-[13px] text-slate-500 dark:text-[#94A3B8]">
                         ({lv.holdingDays} gün)
                       </span>
                       {lv.costAnomalyWarning && (
                         <AlertTriangle
-                          className="w-3.5 h-3.5 text-amber-500 inline shrink-0"
+                          className="w-4 h-4 text-amber-500 inline shrink-0"
                           aria-label="Alış fiyatı uyarısı"
                         />
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-[#CBD5E1] font-num">
-                      <span className="font-semibold text-[#9E741D] dark:text-[#D4A853] whitespace-nowrap">
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[13.5px] text-slate-700 dark:text-[#CBD5E1] font-num">
+                      <span className="font-bold text-[#9E741D] dark:text-[#D4A853] whitespace-nowrap">
                         {formatQuantity(lot.quantity, asset.unitLabel)}
                       </span>
                       <span aria-hidden="true" className="text-slate-300 dark:text-[#334155]">
@@ -449,7 +450,7 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
                         ·
                       </span>
                       <span
-                        className={`font-semibold whitespace-nowrap ${
+                        className={`font-bold whitespace-nowrap ${
                           isDisplayPLPositive
                             ? 'text-[#0D9466] dark:text-[#10B981]'
                             : 'text-[#DC2626] dark:text-[#EF4444]'
@@ -515,10 +516,10 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
                 {isExpanded && (
                   <div
                     id={`lot-details-panel-${lot.id}`}
-                    className="px-3.5 sm:px-4 pb-3.5 sm:pb-4 pt-2.5 border-t border-slate-200/70 dark:border-[#243046] space-y-1.5 text-xs"
+                    className="px-3.5 sm:px-4 pb-4 pt-3 border-t border-slate-200/70 dark:border-[#243046] space-y-2 text-[13.5px] sm:text-sm"
                   >
                     {(lot.commission > 0 || lot.note) && (
-                      <div className="pb-1.5 mb-1 border-b border-slate-200/50 dark:border-[#1F2A3E] space-y-1 text-xs text-slate-500 dark:text-[#8494AB]">
+                      <div className="pb-2 mb-1 border-b border-slate-200/50 dark:border-[#1F2A3E] space-y-1 text-[13px] text-slate-600 dark:text-[#94A3B8]">
                         {lot.commission > 0 && (
                           <div className="font-num">
                             Komisyon: {formatCurrencyAmount(lot.commission, lot.purchaseCurrency)}
@@ -529,9 +530,9 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
                     )}
 
                     {lv.costAnomalyWarning && (
-                      <div className="mb-2 flex items-start justify-between gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 px-2.5 py-2 text-[11px] text-amber-800 dark:text-amber-300">
+                      <div className="mb-2 flex items-start justify-between gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 px-3 py-2 text-[12.5px] text-amber-800 dark:text-amber-300">
                         <span className="inline-flex items-start gap-1.5">
-                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                           <span>{lv.costAnomalyWarning}</span>
                         </span>
                         <button
@@ -546,16 +547,16 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
 
                     {/* Row 1: Alım Maliyeti (alış tarihiyle) */}
                     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                      <span className="text-slate-500 dark:text-[#8494AB]">
+                      <span className="text-slate-600 dark:text-[#94A3B8]">
                         Alım Maliyeti{' '}
-                        <span className="font-num text-[11px] text-slate-400 dark:text-[#64748B]">
+                        <span className="font-num text-[12.5px] text-slate-500 dark:text-[#8494AB]">
                           ({formatDateTR(lot.purchaseDate)})
                         </span>
                       </span>
-                      <span className="font-num font-medium text-slate-800 dark:text-[#CBD5E1] flex flex-wrap items-baseline justify-end gap-x-1.5">
+                      <span className="font-num font-semibold text-slate-900 dark:text-[#E2E8F0] flex flex-wrap items-baseline justify-end gap-x-1.5">
                         <span className="whitespace-nowrap">{displayBuyCostText}</span>
                         {showOriginalInParens && (
-                          <span className="text-[11px] text-slate-400 dark:text-[#64748B] whitespace-nowrap">
+                          <span className="text-[12.5px] text-slate-500 dark:text-[#8494AB] whitespace-nowrap">
                             ({formatCurrencyAmount(originalTotalSpend, buyCurrency)})
                           </span>
                         )}
@@ -564,24 +565,24 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
 
                     {/* Row 2: Güncel Maliyet (güncel tarihle) */}
                     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                      <span className="text-slate-500 dark:text-[#8494AB]">
+                      <span className="text-slate-600 dark:text-[#94A3B8]">
                         Güncel Maliyet{' '}
-                        <span className="font-num text-[11px] text-slate-400 dark:text-[#64748B]">
+                        <span className="font-num text-[12.5px] text-slate-500 dark:text-[#8494AB]">
                           ({formatDateTR(marketEffectiveDate)})
                         </span>
                       </span>
-                      <span className="font-num font-semibold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
+                      <span className="font-num font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
                         {displayCurrentCostText}
                       </span>
                     </div>
 
                     {/* Row 3: Kâr / Zarar */}
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 pt-1 border-t border-slate-200/50 dark:border-[#1F2A3E]">
-                      <span className="text-slate-600 dark:text-[#94A3B8] font-medium">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 pt-1.5 border-t border-slate-200/50 dark:border-[#1F2A3E]">
+                      <span className="text-slate-700 dark:text-[#CBD5E1] font-medium">
                         Kâr / Zarar
                       </span>
                       <span
-                        className={`font-num font-semibold whitespace-nowrap ${
+                        className={`font-num text-[14.5px] font-bold whitespace-nowrap ${
                           isDisplayPLPositive
                             ? 'text-[#0D9466] dark:text-[#10B981]'
                             : 'text-[#DC2626] dark:text-[#EF4444]'
@@ -593,16 +594,16 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
 
                     {/* Rows 4-6: Enflasyon & Gerçek Alım Gücü */}
                     {showInflation && (
-                      <div className="pt-1.5 mt-1 border-t border-slate-200/50 dark:border-[#1F2A3E] space-y-1">
+                      <div className="pt-1.5 mt-1 border-t border-slate-200/50 dark:border-[#1F2A3E] space-y-1.5">
                         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                          <span className="text-slate-500 dark:text-[#8494AB]">
+                          <span className="text-slate-600 dark:text-[#94A3B8]">
                             Enflasyon:{' '}
-                            <span className="font-num text-[11px] text-slate-400 dark:text-[#64748B]">
+                            <span className="font-num text-[12.5px] text-slate-500 dark:text-[#8494AB]">
                               (%{formattedCumInflPct})
                             </span>
                           </span>
                           <span
-                            className={`font-num font-medium whitespace-nowrap ${
+                            className={`font-num font-semibold whitespace-nowrap ${
                               displayInflationLossValue < 0
                                 ? 'text-[#DC2626] dark:text-[#EF4444]'
                                 : 'text-slate-700 dark:text-[#CBD5E1]'
@@ -613,7 +614,7 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
                         </div>
 
                         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                          <span className="text-slate-600 dark:text-[#94A3B8] font-medium">
+                          <span className="text-slate-700 dark:text-[#CBD5E1] font-medium">
                             Gerçek Değer (Alım Gücü)
                           </span>
                           <span className="font-num font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
@@ -622,11 +623,11 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
                         </div>
 
                         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                          <span className="text-slate-500 dark:text-[#8494AB]">
+                          <span className="text-slate-600 dark:text-[#94A3B8]">
                             Reel Kâr / Zarar
                           </span>
                           <span
-                            className={`font-num font-semibold whitespace-nowrap ${
+                            className={`font-num text-[14.5px] font-bold whitespace-nowrap ${
                               isDisplayRealPLPositive
                                 ? 'text-[#0D9466] dark:text-[#10B981]'
                                 : 'text-[#DC2626] dark:text-[#EF4444]'
@@ -654,21 +655,21 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
                 className="w-full min-h-[48px] px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-100/80 dark:hover:bg-[#151D2D] transition-colors cursor-pointer"
               >
                 <div className="min-w-0">
-                  <div className="text-xs sm:text-[13px] font-semibold text-slate-800 dark:text-[#E2E8F0]">
+                  <div className="text-[14.5px] sm:text-[15px] font-semibold text-slate-800 dark:text-[#F1F5F9]">
                     Genel Toplam Hesabı
                   </div>
-                  <div className="mt-0.5 text-xs font-num text-slate-600 dark:text-[#CBD5E1] flex flex-wrap items-baseline gap-x-1.5">
-                    <span className="font-sans text-[11px] text-slate-500 dark:text-[#8494AB]">
+                  <div className="mt-0.5 text-[13.5px] font-num text-slate-600 dark:text-[#CBD5E1] flex flex-wrap items-baseline gap-x-1.5">
+                    <span className="font-sans text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                       {orderedLots.length} alımın birleşimi :
                     </span>
-                    <strong className="font-semibold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
+                    <strong className="font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
                       {formatBaseAmount(grandTotalMetrics.totalCurrentInUnit, grandTotalUnit)}
                     </strong>
                   </div>
                 </div>
 
                 <ChevronDown
-                  className={`w-4 h-4 text-slate-500 dark:text-[#8494AB] shrink-0 transition-transform duration-150 ${
+                  className={`w-4 h-4 text-slate-500 dark:text-[#94A3B8] shrink-0 transition-transform duration-150 ${
                     grandTotalOpen ? 'rotate-180' : ''
                   }`}
                 />
@@ -677,48 +678,50 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
               {grandTotalOpen && (
                 <div
                   id="lot-grand-total-panel"
-                  className="px-3.5 sm:px-4 pb-4 pt-3 border-t border-slate-200/80 dark:border-[#1E293D] space-y-2.5 text-xs"
+                  className="px-3.5 sm:px-4 pb-4 pt-3 border-t border-slate-200/80 dark:border-[#1E293D] space-y-3 text-[13.5px] sm:text-sm"
                 >
                   {/* Row 1: Toplam Varlık + Karşılaştırma / Varlık Cinsi Seçici */}
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                        <span className="text-slate-500 dark:text-[#8494AB] font-medium">
+                        <span className="text-slate-600 dark:text-[#94A3B8] font-medium">
                           Toplam Varlık :
                         </span>
-                        <strong className="font-num text-sm font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
+                        <strong className="font-num text-base font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
                           {formatBaseAmount(grandTotalMetrics.totalCurrentInUnit, grandTotalUnit)}
                         </strong>
                       </div>
-                      <div className="mt-0.5 text-[11px] font-num text-slate-400 dark:text-[#64748B] whitespace-nowrap">
+                      <div className="mt-0.5 text-[12.5px] font-num text-slate-500 dark:text-[#94A3B8] whitespace-nowrap">
                         {formatQuantity(valuation.totalQuantity, asset.unitLabel)} · Maliyet:{' '}
                         {formatBaseAmount(grandTotalMetrics.totalCostInUnit, grandTotalUnit)}
                       </div>
                     </div>
 
-                    <select
+                    <AppSelect
                       id="select-lot-grand-total-unit"
-                      aria-label="Karşılaştırma varlık cinsi"
                       value={grandTotalUnit}
-                      onChange={(e) => setGrandTotalUnit(e.target.value as BaseUnitId)}
-                      className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#161E2E] border border-slate-200 dark:border-[#263248] text-xs font-num font-semibold text-slate-800 dark:text-[#E2E8F0] focus:outline-none focus:border-[#B88926] dark:focus:border-[#D4A853] cursor-pointer shrink-0"
-                    >
-                      {ALL_BASE_UNIT_IDS.map((unitId) => (
-                        <option key={unitId} value={unitId}>
-                          {BASE_UNITS[unitId].code} · {BASE_UNITS[unitId].label}
-                        </option>
-                      ))}
-                    </select>
+                      ariaLabel="Karşılaştırma varlık cinsi"
+                      menuTitle="Varlık Cinsi"
+                      fontNum
+                      minMenuWidth={230}
+                      options={ALL_BASE_UNIT_IDS.map((unitId) => ({
+                        value: unitId,
+                        label: `${BASE_UNITS[unitId].code} · ${BASE_UNITS[unitId].shortLabel}`,
+                        sublabel: BASE_UNITS[unitId].label,
+                      }))}
+                      onChange={(val) => setGrandTotalUnit(val as BaseUnitId)}
+                      buttonClassName="min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-[#161E2E] border border-slate-200 dark:border-[#263248] text-[13.5px] font-semibold text-slate-800 dark:text-[#F1F5F9] shrink-0"
+                    />
                   </div>
 
                   {/* Rows 2-5: Kâr / Zarar, Enflasyon, Gerçek Değer (Alım Gücü), Reel Kâr / Zarar */}
-                  <div className="pt-2 border-t border-slate-200/80 dark:border-[#1F2A3E] space-y-1.5">
+                  <div className="pt-2.5 border-t border-slate-200/80 dark:border-[#1F2A3E] space-y-2">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                      <span className="font-medium text-slate-600 dark:text-[#94A3B8]">
+                      <span className="font-medium text-slate-700 dark:text-[#CBD5E1]">
                         Kâr / Zarar
                       </span>
                       <span
-                        className={`font-num font-semibold whitespace-nowrap ${
+                        className={`font-num text-[14.5px] font-bold whitespace-nowrap ${
                           isGrandTotalPLPositive
                             ? 'text-[#0D9466] dark:text-[#10B981]'
                             : 'text-[#DC2626] dark:text-[#EF4444]'
@@ -733,21 +736,21 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
 
                     {showInflation &&
                       (METAL_BASE_UNITS.has(grandTotalUnit) ? (
-                        <p className="pt-1 text-[11px] text-slate-500 dark:text-[#8494AB]">
+                        <p className="pt-1 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                           Enflasyon: Altın ve gümüş fiziki ölçü birimidir; alım gücü düşüşü için
                           yukarıdan EUR, USD veya TRY seçin.
                         </p>
                       ) : (
                         <>
                           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                            <span className="text-slate-500 dark:text-[#8494AB]">
+                            <span className="text-slate-600 dark:text-[#94A3B8]">
                               Enflasyon:{' '}
-                              <span className="font-num text-[11px] text-slate-400 dark:text-[#64748B]">
+                              <span className="font-num text-[12.5px] text-slate-500 dark:text-[#8494AB]">
                                 (%{formattedGrandTotalInflPct})
                               </span>
                             </span>
                             <span
-                              className={`font-num font-semibold whitespace-nowrap ${
+                              className={`font-num text-[14.5px] font-semibold whitespace-nowrap ${
                                 grandTotalMetrics.totalInflationLossInUnit < 0
                                   ? 'text-[#DC2626] dark:text-[#EF4444]'
                                   : 'text-slate-700 dark:text-[#CBD5E1]'
@@ -761,10 +764,10 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
                           </div>
 
                           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                            <span className="font-medium text-slate-600 dark:text-[#94A3B8]">
+                            <span className="font-medium text-slate-700 dark:text-[#CBD5E1]">
                               Gerçek Değer (Alım Gücü)
                             </span>
-                            <span className="font-num font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
+                            <span className="font-num text-[14.5px] font-bold text-slate-900 dark:text-[#F8FAFC] whitespace-nowrap">
                               {formatBaseAmount(
                                 grandTotalMetrics.totalRealValueInUnit,
                                 grandTotalUnit
@@ -772,12 +775,12 @@ export const LotDetailModal: React.FC<LotDetailModalProps> = ({
                             </span>
                           </div>
 
-                          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 pt-1 border-t border-slate-200/60 dark:border-[#1F2A3E]">
-                            <span className="font-medium text-slate-600 dark:text-[#94A3B8]">
+                          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 pt-1.5 border-t border-slate-200/60 dark:border-[#1F2A3E]">
+                            <span className="font-medium text-slate-700 dark:text-[#CBD5E1]">
                               Reel Kâr / Zarar
                             </span>
                             <span
-                              className={`font-num font-bold whitespace-nowrap ${
+                              className={`font-num text-[15px] font-bold whitespace-nowrap ${
                                 isGrandTotalRealPositive
                                   ? 'text-[#0D9466] dark:text-[#10B981]'
                                   : 'text-[#DC2626] dark:text-[#EF4444]'

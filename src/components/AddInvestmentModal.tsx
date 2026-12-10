@@ -10,10 +10,13 @@ import {
   Search,
   X,
 } from 'lucide-react';
+import { AppSelect } from './AppSelect';
 import {
   ASSET_CATALOG,
   PURCHASE_CURRENCIES,
+  StockRegionFilter,
   findCatalogAsset,
+  getStockRegion,
 } from '../data/assetCatalog';
 import {
   fetchHistoricalRatesForDate,
@@ -74,6 +77,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
   onSaveManualPrice,
 }) => {
   const [category, setCategory] = useState<AssetCategory>('metal');
+  const [stockRegion, setStockRegion] = useState<StockRegionFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCatalog, setSelectedCatalog] = useState<CatalogAsset | null>(null);
   const [selectedPersonId, setSelectedPersonId] = useState<string>(
@@ -284,8 +288,16 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
 
   const filteredCatalog = useMemo(() => {
     const q = normalizeSearchText(searchQuery.trim());
-    return ASSET_CATALOG.filter((item) => {
+    const filtered = ASSET_CATALOG.filter((item) => {
       if (!q && item.category !== category) return false;
+      if (
+        !q &&
+        category === 'stock' &&
+        stockRegion !== 'all' &&
+        getStockRegion(item) !== stockRegion
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         normalizeSearchText(item.name).includes(q) ||
@@ -293,7 +305,10 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
         (item.exchange && normalizeSearchText(item.exchange).includes(q))
       );
     });
-  }, [category, searchQuery]);
+    return [...filtered].sort((a, b) =>
+      a.name.localeCompare(b.name, 'tr-TR', { sensitivity: 'base' })
+    );
+  }, [category, searchQuery, stockRegion]);
 
   const handleSelectAsset = (asset: CatalogAsset) => {
     setSelectedCatalog(asset);
@@ -483,6 +498,41 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
               })}
             </div>
 
+            {category === 'stock' && !searchQuery.trim() && (
+              <div
+                role="tablist"
+                aria-label="Borsa bölgesi filtresi"
+                className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100/80 dark:bg-[#141C2B] border border-slate-200/70 dark:border-[#243046]"
+              >
+                {(
+                  [
+                    { id: 'all', label: 'Tümü' },
+                    { id: 'us', label: 'ABD' },
+                    { id: 'eu', label: 'Avrupa' },
+                    { id: 'tr', label: 'BIST' },
+                  ] as const
+                ).map((reg) => {
+                  const active = stockRegion === reg.id;
+                  return (
+                    <button
+                      key={reg.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setStockRegion(reg.id)}
+                      className={`min-h-[34px] px-2 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'bg-white dark:bg-[#232F46] text-[#9E741D] dark:text-[#D4A853] shadow-xs'
+                          : 'text-slate-600 dark:text-[#8494AB] hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {reg.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Asset List */}
             <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
               {filteredCatalog.map((item) => (
@@ -563,24 +613,21 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
             {/* Person / Owner Selector (shown when multiple people exist and adding new investment) */}
             {people.length > 1 && !preselectedAsset && !editingLot && (
               <div>
-                <label
-                  htmlFor="select-lot-person"
-                  className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5"
-                >
+                <span className="block text-[13px] font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5">
                   Kişi / Portföy
-                </label>
-                <select
+                </span>
+                <AppSelect
                   id="select-lot-person"
                   value={selectedPersonId}
-                  onChange={(e) => setSelectedPersonId(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-sm font-medium text-slate-900 dark:text-[#F1F5F9] focus:outline-none focus:border-[#B88926] dark:focus:border-[#D4A853]"
-                >
-                  {people.map((person) => (
-                    <option key={person.id} value={person.id}>
-                      {person.name}
-                    </option>
-                  ))}
-                </select>
+                  ariaLabel="Kişi veya portföy seçin"
+                  menuTitle="Kişi / Portföy"
+                  options={people.map((person) => ({
+                    value: person.id,
+                    label: person.name,
+                  }))}
+                  onChange={(val) => setSelectedPersonId(val)}
+                  buttonClassName="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-[15px] font-medium text-slate-900 dark:text-[#F1F5F9]"
+                />
               </div>
             )}
 
@@ -589,7 +636,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
               <div>
                 <label
                   htmlFor="input-lot-quantity"
-                  className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5"
+                  className="block text-[13px] font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5"
                 >
                   Miktar ({selectedCatalog.unitLabel})
                 </label>
@@ -602,14 +649,14 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
                   value={quantity}
                   onChange={(e) => setQuantity(e.target.value)}
                   placeholder="Örn: 5000"
-                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-sm font-num text-slate-900 dark:text-[#F1F5F9] focus:outline-none focus:border-[#B88926] dark:focus:border-[#D4A853]"
+                  className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-[15px] font-num text-slate-900 dark:text-[#F1F5F9] focus:outline-none focus:border-[#B88926] dark:focus:border-[#D4A853]"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="input-lot-date"
-                  className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5"
+                  className="block text-[13px] font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5"
                 >
                   Alım Tarihi
                 </label>
@@ -802,7 +849,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-[1fr_104px] gap-2.5">
+              <div className="grid grid-cols-[1fr_112px] gap-2.5">
                 <input
                   id="input-lot-price"
                   type="number"
@@ -813,27 +860,28 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
                   value={isSameCurrencyCash ? '1' : purchasePrice}
                   onChange={(e) => setPurchasePrice(e.target.value)}
                   placeholder="0,00"
-                  className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-sm font-num text-slate-900 dark:text-[#F1F5F9] focus:outline-none focus:border-[#B88926] dark:focus:border-[#D4A853] ${
+                  className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-[15px] font-num text-slate-900 dark:text-[#F1F5F9] focus:outline-none focus:border-[#B88926] dark:focus:border-[#D4A853] ${
                     isSameCurrencyCash ? 'opacity-70 cursor-not-allowed' : ''
                   }`}
                 />
-                <select
+                <AppSelect
                   id="select-lot-currency"
                   value={purchaseCurrency}
-                  onChange={(e) => setPurchaseCurrency(e.target.value)}
-                  aria-label="Alım para birimi"
-                  className="min-h-[44px] px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-sm font-num font-semibold text-slate-900 dark:text-[#F1F5F9] focus:outline-none focus:border-[#B88926] dark:focus:border-[#D4A853]"
-                >
-                  {PURCHASE_CURRENCIES.map((cur) => (
-                    <option key={cur} value={cur}>
-                      {cur}
-                    </option>
-                  ))}
-                </select>
+                  ariaLabel="Alım para birimi"
+                  menuTitle="Para Birimi"
+                  fontNum
+                  minMenuWidth={136}
+                  options={PURCHASE_CURRENCIES.map((cur) => ({
+                    value: cur,
+                    label: cur,
+                  }))}
+                  onChange={(val) => setPurchaseCurrency(val)}
+                  buttonClassName="w-full min-h-[46px] px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-[#192132] border border-slate-200 dark:border-[#263248] text-[15px] font-semibold text-slate-900 dark:text-[#F1F5F9]"
+                />
               </div>
 
               {isSameCurrencyCash ? (
-                <div className="mt-1.5 space-y-0.5 text-[11px] text-slate-500 dark:text-[#8494AB]">
+                <div className="mt-1.5 space-y-0.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                   <p>
                     Aynı para biriminde 1 {selectedCatalog.symbol} alış fiyatı her zaman 1,00{' '}
                     {purchaseCurrency} olarak hesaplanır.
@@ -847,7 +895,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
               ) : (
                 <>
                   {effectiveUnitPrice > 0 && (
-                    <p className="mt-1.5 text-[11px] text-slate-500 dark:text-[#8494AB] font-num">
+                    <p className="mt-1.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8] font-num">
                       Birim alış: 1 {selectedCatalog.unitLabel} ={' '}
                       {effectiveUnitPrice.toLocaleString('tr-TR', {
                         minimumFractionDigits: effectiveUnitPrice < 1 ? 4 : 2,

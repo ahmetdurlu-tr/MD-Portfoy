@@ -29,7 +29,7 @@
     --border-subtle: #232E42;
     --text-primary: #F1F5F9;
     --text-secondary: #CBD5E1;
-    --text-muted: #8494AB;
+    --text-muted: #94A3B8;
     --accent-gold: #D4A853;
     --accent-gold-hover: #E0B866;
     --accent-gold-soft: rgba(212, 168, 83, 0.14);
@@ -42,6 +42,10 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   body {
@@ -59,6 +63,8 @@
 .font-num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "zero" 1;
+  letter-spacing: -0.015em;
 }
 
 /* Custom subtle scrollbars */

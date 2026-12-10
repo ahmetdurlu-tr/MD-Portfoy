@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   GraduationCap,
+  GripVertical,
   Heart,
   Home,
   KeyRound,
@@ -20,6 +21,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { usePointerReorder } from '../hooks/usePointerReorder';
 import {
   PersonIconId,
   PortfolioPerson,
@@ -134,6 +136,7 @@ interface PersonSwitcherBarProps {
   onAddPerson: (name: string, icon: PersonIconId) => Promise<void> | void;
   onUpdatePerson: (personId: string, newName: string, icon: PersonIconId) => Promise<void> | void;
   onDeletePerson: (personId: string) => Promise<void> | void;
+  onReorderPeople?: (orderedPersonIds: string[]) => Promise<void> | void;
   onSetPrivacyPin: (pin: string, shouldHide: boolean) => Promise<void> | void;
   onSetPrivacyPasswordless: (shouldHide: boolean) => Promise<void> | void;
   onSetPortfolioHidden: (hidden: boolean) => void;
@@ -152,6 +155,7 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
   onAddPerson,
   onUpdatePerson,
   onDeletePerson,
+  onReorderPeople,
   onSetPrivacyPin,
   onSetPrivacyPasswordless,
   onSetPortfolioHidden,
@@ -187,6 +191,29 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
   const unlockInputRef = useRef<HTMLInputElement>(null);
 
   const isLockedOut = lockoutRemainingMs > 0;
+
+  const canReorderPeople = Boolean(onReorderPeople) && people.length > 1 && !editingPersonId;
+  const peopleIds = people.map((p) => p.id);
+  const {
+    orderedIds: reorderedPeopleIds,
+    draggingId: draggingPersonId,
+    wasRecentlyDragged: wasPersonRecentlyDragged,
+    registerItemRef: registerPersonRef,
+    getHandleProps: getPersonHandleProps,
+  } = usePointerReorder({
+    itemIds: peopleIds,
+    onReorder: (nextIds) => {
+      void onReorderPeople?.(nextIds);
+    },
+    disabled: !canReorderPeople,
+  });
+
+  const modalOrderedPeople = (() => {
+    const byId = new Map(people.map((p) => [p.id, p]));
+    return reorderedPeopleIds
+      .map((id) => byId.get(id))
+      .filter((p): p is PortfolioPerson => Boolean(p));
+  })();
 
   // Reset modal sub-states when modal closes
   useEffect(() => {
@@ -580,11 +607,11 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
               {isLockedOut ? (
                 <div
                   id="portfolio-pin-lockout"
-                  className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-red-50/90 dark:bg-red-950/35 border border-red-300/80 dark:border-red-900/60 flex items-center justify-center gap-2 text-xs font-semibold text-[#DC2626] dark:text-[#FCA5A5]"
+                  className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-red-50/90 dark:bg-red-950/35 border border-red-300/80 dark:border-red-900/60 flex items-center justify-center gap-2 text-[13.5px] font-semibold text-[#DC2626] dark:text-[#FCA5A5]"
                 >
-                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                  <Clock className="w-4 h-4 shrink-0" />
                   <span className="hidden xs:inline">Bekleme</span>
-                  <span className="font-num text-xs sm:text-sm tracking-wider">
+                  <span className="font-num text-[14.5px] sm:text-[15px] tracking-wider">
                     {formatLockoutTimer(lockoutRemainingMs)}
                   </span>
                 </div>
@@ -604,7 +631,7 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
                     value={unlockPinInput}
                     onChange={(e) => handleUnlockInputChange(e.target.value)}
                     placeholder={unlockPinError || '6 haneli şifreyi gir'}
-                    className={`flex-1 min-w-0 h-9 px-3 py-1 rounded-xl bg-slate-50 dark:bg-[#0E141F] border text-xs sm:text-sm font-num font-semibold tracking-[0.26em] text-slate-900 dark:text-[#F1F5F9] placeholder:tracking-normal placeholder:font-sans placeholder:font-normal placeholder:text-xs focus:outline-none ${
+                    className={`flex-1 min-w-0 h-10 px-3 py-1 rounded-xl bg-slate-50 dark:bg-[#0E141F] border text-sm sm:text-[15px] font-num font-semibold tracking-[0.26em] text-slate-900 dark:text-[#F1F5F9] placeholder:tracking-normal placeholder:font-sans placeholder:font-normal placeholder:text-[13px] focus:outline-none ${
                       unlockPinError
                         ? 'border-[#DC2626] dark:border-[#EF4444] placeholder:text-[#DC2626] dark:placeholder:text-[#EF4444]'
                         : 'border-slate-200 dark:border-[#263248] placeholder:text-slate-400 dark:placeholder:text-[#64748B] focus:border-[#B88926] dark:focus:border-[#D4A853]'
@@ -615,7 +642,7 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
                     id="btn-confirm-portfolio-pin"
                     type="submit"
                     aria-label="Onayla"
-                    className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-xl bg-[#0D9466] hover:bg-[#0B7F57] text-white transition-colors shrink-0 cursor-pointer"
+                    className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-xl bg-[#0D9466] hover:bg-[#0B7F57] text-white transition-colors shrink-0 cursor-pointer"
                   >
                     <Check className="w-4 h-4" />
                   </button>
@@ -630,7 +657,7 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
                   setUnlockPinError('');
                 }}
                 aria-label="Vazgeç"
-                className="min-w-[34px] min-h-[36px] inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#1C2538] shrink-0 cursor-pointer"
+                className="min-w-[36px] min-h-[38px] inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#1C2538] shrink-0 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -642,7 +669,7 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
                 <button
                   type="button"
                   onClick={() => setManagerOpen(true)}
-                  className="flex-1 min-w-0 min-h-[36px] px-2 text-left sm:text-center text-xs sm:text-[13px] font-medium text-slate-500 dark:text-[#94A3B8] hover:text-slate-800 dark:hover:text-[#E2E8F0] transition-colors truncate cursor-pointer"
+                  className="flex-1 min-w-0 min-h-[38px] px-2 text-left sm:text-center text-[13.5px] sm:text-sm font-medium text-slate-600 dark:text-[#CBD5E1] hover:text-slate-900 dark:hover:text-white transition-colors truncate cursor-pointer"
                 >
                   Portföy oluşturmak için göz ikonuna tıklayın
                 </button>
@@ -652,9 +679,9 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
               {privacyMode === 'pin' && isPortfolioHidden && (
                 <div
                   id="portfolio-bar-2048-best"
-                  className="flex-1 min-w-0 min-h-[36px] px-2 inline-flex items-center justify-center gap-1.5 text-xs sm:text-[13px] text-slate-600 dark:text-[#CBD5E1] select-none"
+                  className="flex-1 min-w-0 min-h-[38px] px-2 inline-flex items-center justify-center gap-1.5 text-[13.5px] sm:text-sm text-slate-700 dark:text-[#CBD5E1] select-none"
                 >
-                  <Trophy className="w-3.5 h-3.5 text-[#9E741D] dark:text-[#D4A853] shrink-0" />
+                  <Trophy className="w-4 h-4 text-[#9E741D] dark:text-[#D4A853] shrink-0" />
                   <span className="truncate font-medium">
                     2048 En İyi{' '}
                     <strong className="font-num font-bold text-[#9E741D] dark:text-[#F5C542]">
@@ -669,7 +696,7 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
                 <div
                   role="tablist"
                   aria-label="Kişiler"
-                  className="grid grid-flow-col auto-cols-[minmax(88px,1fr)] sm:auto-cols-[minmax(104px,1fr)] gap-1.5 overflow-x-auto person-tabs-scroll min-w-0 flex-1 py-0.5"
+                  className="grid grid-flow-col auto-cols-[minmax(96px,1fr)] sm:auto-cols-[minmax(112px,1fr)] gap-1.5 overflow-x-auto person-tabs-scroll min-w-0 flex-1 py-0.5"
                 >
                   {people.map((person, index) => {
                     const active = selectedPersonId === person.id;
@@ -683,29 +710,29 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
                         aria-selected={active}
                         onClick={() => onSelectPerson(person.id)}
                         title={person.name}
-                        className={`w-full min-w-0 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs sm:text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer border ${
+                        className={`w-full min-w-0 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[13.5px] sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer border ${
                           active
                             ? 'bg-[#B88926]/12 dark:bg-[#D4A853]/15 border-[#B88926]/50 dark:border-[#D4A853]/50 text-[#8A5A00] dark:text-[#F5C542]'
-                            : 'bg-slate-50/80 dark:bg-[#0E141F] border-slate-200/70 dark:border-[#1E293D] text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#161F30]'
+                            : 'bg-slate-50/80 dark:bg-[#0E141F] border-slate-200/70 dark:border-[#1E293D] text-slate-700 dark:text-[#CBD5E1] hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#161F30]'
                         }`}
                       >
                         {renderPersonIcon(
                           person.icon,
                           person.name,
                           index,
-                          `w-3.5 h-3.5 shrink-0 ${
+                          `w-4 h-4 shrink-0 ${
                             active
                               ? 'text-[#9E741D] dark:text-[#F5C542]'
-                              : 'text-slate-400 dark:text-[#64748B]'
+                              : 'text-slate-500 dark:text-[#94A3B8]'
                           }`
                         )}
                         <span className="truncate">{person.name}</span>
                         {count > 0 && !isPortfolioHidden && (
                           <span
-                            className={`font-num text-[11px] shrink-0 ${
+                            className={`font-num text-xs shrink-0 ${
                               active
-                                ? 'text-[#8A5A00]/80 dark:text-[#F5C542]/80'
-                                : 'text-slate-400 dark:text-[#64748B]'
+                                ? 'text-[#8A5A00]/85 dark:text-[#F5C542]/85'
+                                : 'text-slate-500 dark:text-[#94A3B8]'
                             }`}
                           >
                             ({count})
@@ -801,13 +828,13 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
                         setModalPinError('');
                         setModalPinStep(privacyMode === 'pin' ? 'verify_old' : 'create');
                       }}
-                      className={`w-full h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      className={`w-full h-11 px-3 rounded-xl border text-[13.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                         privacyMode === 'pin'
                           ? 'bg-[#B88926]/12 dark:bg-[#D4A853]/15 border-[#B88926]/55 dark:border-[#D4A853]/55 text-[#8A5A00] dark:text-[#F5C542]'
                           : 'bg-[#B88926]/12 dark:bg-[#D4A853]/15 border-[#B88926]/45 dark:border-[#D4A853]/45 text-[#8A5A00] dark:text-[#F5C542] hover:bg-[#B88926]/20 dark:hover:bg-[#D4A853]/25'
                       }`}
                     >
-                      <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                      <KeyRound className="w-4 h-4 shrink-0" />
                       <span className="truncate">
                         {privacyMode === 'pin' ? 'Şifre değiştir' : 'Şifre oluştur'}
                       </span>
@@ -825,13 +852,13 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
                             : isPortfolioHidden
                         );
                       }}
-                      className={`w-full h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      className={`w-full h-11 px-3 rounded-xl border text-[13.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                         privacyMode === 'none'
                           ? 'bg-[#B88926]/12 dark:bg-[#D4A853]/15 border-[#B88926]/55 dark:border-[#D4A853]/55 text-[#8A5A00] dark:text-[#F5C542]'
                           : 'bg-slate-100 dark:bg-[#192132] border-slate-200/80 dark:border-[#263248] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-200/80 dark:hover:bg-[#222D42]'
                       }`}
                     >
-                      <LockOpen className="w-3.5 h-3.5 shrink-0" />
+                      <LockOpen className="w-4 h-4 shrink-0" />
                       <span className="truncate">Şifresiz kullan</span>
                     </button>
                   </div>
@@ -947,20 +974,31 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
 
               {/* Existing People List */}
               <div className="space-y-2">
-                <div className="text-xs font-medium text-slate-500 dark:text-[#8494AB]">
-                  Kayıtlı Kişiler ({people.length})
+                <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-500 dark:text-[#94A3B8]">
+                  <span>Kayıtlı Kişiler ({people.length})</span>
+                  {canReorderPeople && (
+                    <span className="text-[11px] text-slate-400 dark:text-[#8494AB]">
+                      Sürükleyerek sırala
+                    </span>
+                  )}
                 </div>
 
                 <div className="space-y-2">
-                  {people.map((person, index) => {
+                  {modalOrderedPeople.map((person, index) => {
                     const isEditing = editingPersonId === person.id;
                     const isConfirmingDelete = confirmDeleteId === person.id;
                     const count = assetCountByPerson[person.id] || 0;
+                    const isPersonDragging = draggingPersonId === person.id;
 
                     return (
                       <div
                         key={person.id}
-                        className="rounded-xl border border-slate-200/80 dark:border-[#243046] bg-slate-50/70 dark:bg-[#0E141F] px-3 py-2.5 space-y-2"
+                        ref={canReorderPeople ? registerPersonRef(person.id) : undefined}
+                        className={`rounded-xl border border-slate-200/80 dark:border-[#243046] bg-slate-50/70 dark:bg-[#0E141F] px-3 py-2.5 space-y-2 transition-colors ${
+                          isPersonDragging
+                            ? 'relative z-30 ring-2 ring-[#B88926] dark:ring-[#D4A853] shadow-2xl shadow-black/25 select-none'
+                            : ''
+                        }`}
                       >
                         {isEditing ? (
                           <div className="space-y-2">
@@ -1029,9 +1067,22 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
                           </div>
                         ) : (
                           <div className="flex items-center justify-between gap-2">
+                            {canReorderPeople && (
+                              <button
+                                type="button"
+                                aria-label={`${person.name} sırasını sürükleyerek değiştir`}
+                                title="Sıralamak için basılı tutup sürükleyin"
+                                {...getPersonHandleProps(person.id)}
+                                className="min-w-[28px] min-h-[36px] -ml-1 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-[#9E741D] dark:text-[#64748B] dark:hover:text-[#D4A853] touch-none select-none cursor-grab active:cursor-grabbing shrink-0"
+                              >
+                                <GripVertical className="w-4 h-4" />
+                              </button>
+                            )}
+
                             <button
                               type="button"
                               onClick={() => {
+                                if (wasPersonRecentlyDragged()) return;
                                 onSelectPerson(person.id);
                                 setManagerOpen(false);
                               }}
@@ -1046,10 +1097,10 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
                                 )}
                               </span>
                               <div className="min-w-0">
-                                <div className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9] truncate">
+                                <div className="text-[14.5px] font-semibold text-slate-900 dark:text-[#F1F5F9] truncate">
                                   {person.name}
                                 </div>
-                                <div className="text-[11px] font-num text-slate-500 dark:text-[#8494AB]">
+                                <div className="text-xs font-num text-slate-500 dark:text-[#94A3B8]">
                                   {count} kayıtlı varlık
                                 </div>
                               </div>

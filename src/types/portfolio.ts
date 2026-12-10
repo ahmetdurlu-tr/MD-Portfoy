@@ -9,6 +9,8 @@ export type BaseUnitId =
   | 'TRY'
   | 'GBP'
   | 'CHF'
+  | 'CNY'
+  | 'RUB'
   | 'XAG';
 
 export interface BaseUnitMeta {
@@ -176,6 +178,8 @@ export interface AppSettings {
   watchedAssetIds?: string[];
   /** Custom user-added stock/ETF symbols tracked in Markets/Watchlist */
   customWatchedStocks?: CatalogAsset[];
+  /** Custom user-defined display order of portfolio asset IDs */
+  portfolioAssetOrder?: string[];
   /** People / portfolio owners tracked in the Varlıklarım tab */
   portfolioPeople?: PortfolioPerson[];
   /** Privacy lock mode for the Varlıklarım tab ('unset' | 'none' | 'pin') */
