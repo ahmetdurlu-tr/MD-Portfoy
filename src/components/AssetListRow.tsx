@@ -50,6 +50,11 @@ interface AssetListRowProps {
   isDragging?: boolean;
   rowRef?: (el: HTMLElement | null) => void;
   suppressClick?: () => boolean;
+  rankBadge?: {
+    label: string;
+    pct: number | null;
+    loading?: boolean;
+  };
 }
 
 export const AssetListRow: React.FC<AssetListRowProps> = ({
@@ -71,6 +76,7 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
   isDragging = false,
   rowRef,
   suppressClick,
+  rankBadge,
 }) => {
   const { asset } = valuation;
   const [expanded, setExpanded] = useState(false);
@@ -282,6 +288,27 @@ export const AssetListRow: React.FC<AssetListRowProps> = ({
                 <span className="whitespace-nowrap">
                   YP:{formatSharePercent(valuation.sharePct)}
                 </span>
+                {rankBadge && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      className={`whitespace-nowrap font-bold ${
+                        rankBadge.pct === null
+                          ? 'text-slate-400 dark:text-[#64748B]'
+                          : rankBadge.pct >= 0
+                          ? 'text-[#0D9466] dark:text-[#10B981]'
+                          : 'text-[#DC2626] dark:text-[#EF4444]'
+                      }`}
+                    >
+                      {rankBadge.label}:{' '}
+                      {rankBadge.loading && rankBadge.pct === null
+                        ? '…'
+                        : rankBadge.pct === null
+                        ? '—'
+                        : formatSignedPercent(rankBadge.pct)}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           </div>

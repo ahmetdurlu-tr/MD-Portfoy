@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
+  Loader2,
   Pencil,
   Plus,
   RefreshCw,
@@ -32,6 +33,7 @@ import {
   DEFAULT_SETTINGS,
   SLICE_PALETTE,
   TROY_OZ_TO_GRAM,
+  findCatalogAsset,
   getBenchmarkDiffLabel,
   getBenchmarkShortName,
 } from './data/assetCatalog';
@@ -58,8 +60,11 @@ import {
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { usePointerReorder } from './hooks/usePointerReorder';
 import {
+  AssetRangeReturns,
   FALLBACK_ANNUAL_CPI,
   FALLBACK_RATES_USD,
+  HistoryRangeId,
+  fetchAssetRangeReturns,
   fetchStockLiveQuotesBatch,
   getHistoricalMetalReferenceUsd,
   getTodayISO,
@@ -1686,7 +1691,104 @@ export default function App() {
     [filteredAssets, filteredLots, market, settings]
   );
 
+  // Portfolio profit-ranking sort mode ('custom' | 'overall' | '5y' | '3y' | '1y' | '6m')
+  const [portfolioSortMode, setPortfolioSortMode] = useState<
+    'custom' | 'overall' | HistoryRangeId
+  >('custom');
+  const [portfolioRangeReturns, setPortfolioRangeReturns] = useState<
+    Record<string, AssetRangeReturns>
+  >({});
+  const [loadingPortfolioReturns, setLoadingPortfolioReturns] = useState(false);
+
+  const isHistorySortMode =
+    portfolioSortMode === '5y' ||
+    portfolioSortMode === '3y' ||
+    portfolioSortMode === '1y' ||
+    portfolioSortMode === '6m';
+
+  const summaryAssetSignature = useMemo(
+    () =>
+      summary.assets
+        .map((v) => `${v.asset.id}:${v.asset.symbol}:${v.asset.category}`)
+        .sort()
+        .join('|'),
+    [summary.assets]
+  );
+
+  useEffect(() => {
+    if (!isHistorySortMode || summary.assets.length === 0) return;
+    let cancelled = false;
+    setLoadingPortfolioReturns(true);
+
+    const targets = summary.assets.map((v) => {
+      const cat = findCatalogAsset(v.asset.catalogId || v.asset.symbol);
+      const catalogAsset: CatalogAsset = cat || {
+        id: v.asset.catalogId || v.asset.id,
+        symbol: v.asset.symbol,
+        name: v.asset.name,
+        shortName: v.asset.symbol,
+        category: v.asset.category,
+        unitLabel: v.asset.unitLabel,
+        nativeCurrency: v.asset.nativeCurrency,
+        pureGramsPerUnit: v.asset.pureGramsPerUnit,
+        metalType: v.asset.metalType,
+        yahooSymbol: v.asset.yahooSymbol || v.asset.symbol,
+      };
+      return { assetId: v.asset.id, catalogAsset };
+    });
+
+    Promise.all(
+      targets.map(async ({ assetId, catalogAsset }) => {
+        try {
+          const returns = await fetchAssetRangeReturns(
+            catalogAsset,
+            settings.activeBaseUnit,
+            market
+          );
+          return [assetId, returns] as const;
+        } catch {
+          return [assetId, { '6m': null, '1y': null, '3y': null, '5y': null }] as const;
+        }
+      })
+    )
+      .then((entries) => {
+        if (cancelled) return;
+        const map: Record<string, AssetRangeReturns> = {};
+        for (const [id, ret] of entries) {
+          map[id] = ret;
+        }
+        setPortfolioRangeReturns(map);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPortfolioReturns(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isHistorySortMode, summaryAssetSignature, settings.activeBaseUnit, market.fetchedAt]);
+
   const orderedSummaryAssets = useMemo(() => {
+    if (portfolioSortMode === 'overall') {
+      return [...summary.assets].sort((a, b) => b.profitLossPct - a.profitLossPct);
+    }
+
+    if (
+      portfolioSortMode === '5y' ||
+      portfolioSortMode === '3y' ||
+      portfolioSortMode === '1y' ||
+      portfolioSortMode === '6m'
+    ) {
+      return [...summary.assets].sort((a, b) => {
+        const va = portfolioRangeReturns[a.asset.id]?.[portfolioSortMode];
+        const vb = portfolioRangeReturns[b.asset.id]?.[portfolioSortMode];
+        const na = typeof va === 'number' && Number.isFinite(va) ? va : -Infinity;
+        const nb = typeof vb === 'number' && Number.isFinite(vb) ? vb : -Infinity;
+        if (nb !== na) return nb - na;
+        return b.profitLossPct - a.profitLossPct;
+      });
+    }
+
     const customOrder = settings.portfolioAssetOrder;
     if (!customOrder || customOrder.length === 0) return summary.assets;
     const rank = new Map(customOrder.map((id, idx) => [id, idx]));
@@ -1698,12 +1800,14 @@ export default function App() {
       if (rb !== undefined) return 1;
       return 0;
     });
-  }, [summary.assets, settings.portfolioAssetOrder]);
+  }, [summary.assets, settings.portfolioAssetOrder, portfolioSortMode, portfolioRangeReturns]);
 
   const portfolioAssetIds = useMemo(
     () => orderedSummaryAssets.map((v) => v.asset.id),
     [orderedSummaryAssets]
   );
+
+  const canDragPortfolio = portfolioSortMode === 'custom' && orderedSummaryAssets.length > 1;
 
   const {
     orderedIds: dragOrderedPortfolioIds,
@@ -1713,17 +1817,18 @@ export default function App() {
     getHandleProps: getPortfolioHandleProps,
   } = usePointerReorder({
     itemIds: portfolioAssetIds,
-    disabled: orderedSummaryAssets.length < 2,
+    disabled: !canDragPortfolio,
     onReorder: handleReorderPortfolioAssets,
   });
 
   const renderedPortfolioAssets = useMemo(() => {
+    if (!canDragPortfolio) return orderedSummaryAssets;
     const byId = new Map(orderedSummaryAssets.map((v) => [v.asset.id, v]));
     const result = dragOrderedPortfolioIds
       .map((id) => byId.get(id))
       .filter((v): v is NonNullable<typeof v> => Boolean(v));
     return result.length === orderedSummaryAssets.length ? result : orderedSummaryAssets;
-  }, [dragOrderedPortfolioIds, orderedSummaryAssets]);
+  }, [canDragPortfolio, dragOrderedPortfolioIds, orderedSummaryAssets]);
 
   const selectedDetailValuation = useMemo(
     () =>
@@ -2800,15 +2905,64 @@ export default function App() {
             </div>
           ) : (
             <div className="rounded-2xl bg-white dark:bg-[#121824] border border-slate-200/80 dark:border-[#1F293B]">
-              {/* Column Header Row */}
-              <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-slate-200/80 dark:border-[#1E293D] bg-slate-50/70 dark:bg-[#0E131D]/60 rounded-t-2xl text-[13.5px] sm:text-sm font-semibold text-slate-600 dark:text-[#94A3B8]">
-                <span>Varlık Adı / Kur</span>
-                <span>Miktar / Adet</span>
+              {/* Column Header Row + Compact Profitability Sort Selector */}
+              <div className="flex items-center justify-between gap-2 px-4 sm:px-5 py-2.5 border-b border-slate-200/80 dark:border-[#1E293D] bg-slate-50/70 dark:bg-[#0E131D]/60 rounded-t-2xl text-[13.5px] sm:text-sm font-semibold text-slate-600 dark:text-[#94A3B8]">
+                <span className="truncate">Varlık Adı / Kur</span>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {summary.assets.length > 1 && (
+                    <div className="inline-flex items-center gap-1.5">
+                      {loadingPortfolioReturns && isHistorySortMode && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#B88926] dark:text-[#D4A853] shrink-0" />
+                      )}
+                      <AppSelect
+                        id="select-portfolio-profit-sort"
+                        ariaLabel="En çok kâr ettiren yatırım sıralaması"
+                        value={portfolioSortMode}
+                        onChange={(val) =>
+                          setPortfolioSortMode(val as 'custom' | 'overall' | HistoryRangeId)
+                        }
+                        options={[
+                          { value: 'custom', label: 'Özel Sıra', sublabel: 'Sürükle-bırak dizilimi' },
+                          {
+                            value: 'overall',
+                            label: 'En Kârlı · Genel',
+                            sublabel: 'Alım maliyetine göre % kâr',
+                          },
+                          { value: '5y', label: 'En Kârlı · 5 Yıl', sublabel: 'Son 5 yıllık getiri' },
+                          { value: '3y', label: 'En Kârlı · 3 Yıl', sublabel: 'Son 3 yıllık getiri' },
+                          { value: '1y', label: 'En Kârlı · 1 Yıl', sublabel: 'Son 1 yıllık getiri' },
+                          { value: '6m', label: 'En Kârlı · 6 Ay', sublabel: 'Son 6 aylık getiri' },
+                        ]}
+                        buttonClassName="min-h-[32px] px-2.5 py-1 rounded-lg bg-white dark:bg-[#161F30] border border-slate-200/90 dark:border-[#263248] text-[12px] sm:text-[12.5px] font-semibold text-slate-700 dark:text-[#E2E8F0] hover:border-[#B88926]/60 dark:hover:border-[#D4A853]/60"
+                      />
+                    </div>
+                  )}
+                  <span className="hidden sm:inline">Miktar / Adet</span>
+                </div>
               </div>
 
               {/* Asset Rows */}
               <div className="divide-y divide-slate-100 dark:divide-[#1B2435]">
-                {renderedPortfolioAssets.map((valuation) => (
+                {renderedPortfolioAssets.map((valuation) => {
+                  const rankBadge =
+                    portfolioSortMode === 'custom'
+                      ? undefined
+                      : portfolioSortMode === 'overall'
+                      ? { label: 'Genel', pct: valuation.profitLossPct }
+                      : {
+                          label:
+                            portfolioSortMode === '5y'
+                              ? '5Y'
+                              : portfolioSortMode === '3y'
+                              ? '3Y'
+                              : portfolioSortMode === '1y'
+                              ? '1Y'
+                              : '6A',
+                          pct: portfolioRangeReturns[valuation.asset.id]?.[portfolioSortMode] ?? null,
+                          loading: loadingPortfolioReturns,
+                        };
+                  return (
                   <AssetListRow
                     key={valuation.asset.id}
                     valuation={valuation}
@@ -2823,14 +2977,15 @@ export default function App() {
                         ? personNameById.get(valuation.asset.personId || DEFAULT_PERSON_ID)
                         : undefined
                     }
-                    rowRef={registerPortfolioItemRef(valuation.asset.id)}
+                    rowRef={canDragPortfolio ? registerPortfolioItemRef(valuation.asset.id) : undefined}
                     isDragging={draggingPortfolioAssetId === valuation.asset.id}
                     suppressClick={wasPortfolioRecentlyDragged}
                     dragHandleProps={
-                      renderedPortfolioAssets.length > 1
+                      canDragPortfolio
                         ? getPortfolioHandleProps(valuation.asset.id)
                         : undefined
                     }
+                    rankBadge={rankBadge}
                     onHover={setHoveredAssetId}
                     onOpenDetails={(assetId) => setSelectedDetailAssetId(assetId)}
                     onUpdateAsset={(assetId) => {
@@ -2847,7 +3002,8 @@ export default function App() {
                     onOpenSettings={() => setSettingsOpen(true)}
                     onRemoveAsset={handleRemoveAsset}
                   />
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

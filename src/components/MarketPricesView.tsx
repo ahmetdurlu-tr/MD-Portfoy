@@ -16,7 +16,13 @@ import {
   getStockRegion,
 } from '../data/assetCatalog';
 import { usePointerReorder } from '../hooks/usePointerReorder';
-import { FALLBACK_RATES_USD, sanitizeRates } from '../services/marketData';
+import {
+  AssetRangeReturns,
+  FALLBACK_RATES_USD,
+  HistoryRangeId,
+  fetchAssetRangeReturns,
+  sanitizeRates,
+} from '../services/marketData';
 import { getSafeRatePerUsd } from '../services/valuation';
 import {
   AssetCategory,
@@ -34,6 +40,7 @@ import {
   getPerformanceCardTint,
 } from '../utils/formatters';
 import { ActiveSourcesFooterCard } from './ActiveSourcesFooterCard';
+import { AppSelect } from './AppSelect';
 import { AssetHistoryChartModal } from './AssetHistoryChartModal';
 import { VersionFooterButton } from './VersionFooterButton';
 
@@ -249,6 +256,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const unitMenuRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [stockRegion, setStockRegion] = useState<StockRegionFilter>('all');
+  const [watchlistSortMode, setWatchlistSortMode] = useState<'custom' | HistoryRangeId>('custom');
+  const [watchRangeReturns, setWatchRangeReturns] = useState<Record<string, AssetRangeReturns>>({});
+  const [loadingWatchReturns, setLoadingWatchReturns] = useState(false);
   const [historyAsset, setHistoryAsset] = useState<CatalogAsset | null>(null);
   const attemptedStockKeysRef = useRef<Set<string>>(new Set());
 
@@ -343,6 +353,16 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     });
 
     if (mode === 'watchlist') {
+      if (watchlistSortMode !== 'custom') {
+        return [...filtered].sort((a, b) => {
+          const va = watchRangeReturns[a.id]?.[watchlistSortMode];
+          const vb = watchRangeReturns[b.id]?.[watchlistSortMode];
+          const na = typeof va === 'number' && Number.isFinite(va) ? va : -Infinity;
+          const nb = typeof vb === 'number' && Number.isFinite(vb) ? vb : -Infinity;
+          if (nb !== na) return nb - na;
+          return a.name.localeCompare(b.name, 'tr-TR', { sensitivity: 'base' });
+        });
+      }
       const orderIndex = new Map<string, number>();
       watchedAssetIds.forEach((id, idx) => orderIndex.set(id, idx));
       return [...filtered].sort(
@@ -353,10 +373,70 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     return [...filtered].sort((a, b) =>
       a.name.localeCompare(b.name, 'tr-TR', { sensitivity: 'base' })
     );
-  }, [allCatalogAssets, activeTab, mode, watchedSet, watchedAssetIds, searchQuery, stockRegion]);
+  }, [
+    allCatalogAssets,
+    activeTab,
+    mode,
+    watchedSet,
+    watchedAssetIds,
+    searchQuery,
+    stockRegion,
+    watchlistSortMode,
+    watchRangeReturns,
+  ]);
+
+  const watchTabItemsSignature = useMemo(
+    () =>
+      allCatalogAssets
+        .filter((item) => item.category === activeTab && watchedSet.has(item.id))
+        .map((i) => i.id)
+        .sort()
+        .join('|'),
+    [allCatalogAssets, activeTab, watchedSet]
+  );
+
+  useEffect(() => {
+    if (mode !== 'watchlist' || watchlistSortMode === 'custom') return;
+    const targets = allCatalogAssets.filter(
+      (item) => item.category === activeTab && watchedSet.has(item.id)
+    );
+    if (targets.length === 0) return;
+
+    let cancelled = false;
+    setLoadingWatchReturns(true);
+
+    Promise.all(
+      targets.map(async (item) => {
+        try {
+          const ret = await fetchAssetRangeReturns(item, quoteUnit, market);
+          return [item.id, ret] as const;
+        } catch {
+          return [item.id, { '6m': null, '1y': null, '3y': null, '5y': null }] as const;
+        }
+      })
+    )
+      .then((entries) => {
+        if (cancelled) return;
+        setWatchRangeReturns((prev) => {
+          const next = { ...prev };
+          for (const [id, ret] of entries) {
+            next[id] = ret;
+          }
+          return next;
+        });
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingWatchReturns(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, watchlistSortMode, watchTabItemsSignature, quoteUnit, market.fetchedAt]);
 
   const canReorderWatchlist =
     mode === 'watchlist' &&
+    watchlistSortMode === 'custom' &&
     Boolean(onReorderWatched) &&
     searchQuery.trim().length === 0 &&
     visibleItems.length > 1;
@@ -785,6 +865,34 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             })}
           </div>
         )}
+
+        {/* Compact Profitability Ranking Selector for Watchlist (5Y / 3Y / 1Y / 6M) */}
+        {mode === 'watchlist' && watchedCounts[activeTab] > 1 && (
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <span className="text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8]">
+              Kârlılık Sıralaması
+            </span>
+            <div className="inline-flex items-center gap-1.5">
+              {loadingWatchReturns && watchlistSortMode !== 'custom' && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#B88926] dark:text-[#D4A853] shrink-0" />
+              )}
+              <AppSelect
+                id="select-watchlist-profit-sort"
+                ariaLabel="Takip listesi kârlılık sıralaması"
+                value={watchlistSortMode}
+                onChange={(val) => setWatchlistSortMode(val as 'custom' | HistoryRangeId)}
+                options={[
+                  { value: 'custom', label: 'Özel Sıra', sublabel: 'Sürükle-bırak dizilimi' },
+                  { value: '5y', label: 'En Kârlı · 5 Yıl', sublabel: 'Son 5 yıllık getiri' },
+                  { value: '3y', label: 'En Kârlı · 3 Yıl', sublabel: 'Son 3 yıllık getiri' },
+                  { value: '1y', label: 'En Kârlı · 1 Yıl', sublabel: 'Son 1 yıllık getiri' },
+                  { value: '6m', label: 'En Kârlı · 6 Ay', sublabel: 'Son 6 aylık getiri' },
+                ]}
+                buttonClassName="min-h-[34px] px-2.5 py-1 rounded-xl bg-slate-50 dark:bg-[#0E141F] border border-slate-200/80 dark:border-[#243046] text-[12.5px] font-semibold text-slate-700 dark:text-[#E2E8F0] hover:border-[#B88926]/60 dark:hover:border-[#D4A853]/60"
+              />
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Scrollable Price List */}
@@ -871,11 +979,41 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     {item.category === 'metal' && item.pureGramsPerUnit && (
                       <span>· {item.pureGramsPerUnit.toFixed(2)} gr saf</span>
                     )}
-                    {isWatchlistRow && (
+                    {isWatchlistRow && watchlistSortMode !== 'custom' ? (
+                      (() => {
+                        const pct = watchRangeReturns[item.id]?.[watchlistSortMode] ?? null;
+                        const label =
+                          watchlistSortMode === '5y'
+                            ? '5Y'
+                            : watchlistSortMode === '3y'
+                            ? '3Y'
+                            : watchlistSortMode === '1y'
+                            ? '1Y'
+                            : '6A';
+                        return (
+                          <span
+                            className={`text-[12.5px] font-num font-bold whitespace-nowrap ${
+                              pct === null
+                                ? 'text-slate-400 dark:text-[#64748B]'
+                                : pct >= 0
+                                ? 'text-[#0D9466] dark:text-[#10B981]'
+                                : 'text-[#DC2626] dark:text-[#EF4444]'
+                            }`}
+                          >
+                            · {label}:{' '}
+                            {loadingWatchReturns && pct === null
+                              ? '…'
+                              : pct === null
+                              ? '—'
+                              : formatSignedPercent(pct)}
+                          </span>
+                        );
+                      })()
+                    ) : isWatchlistRow ? (
                       <span className="text-[12.5px] text-[#9E741D] dark:text-[#D4A853] font-sans font-medium">
                         · Grafik için dokun
                       </span>
-                    )}
+                    ) : null}
                   </div>
                 </div>
 

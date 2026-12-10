@@ -3092,3 +3092,128 @@ export async function fetchAssetHistory5Y(
   return series;
 }
 
+const RANGE_DAYS: Record<HistoryRangeId, number> = {
+  '6m': 183,
+  '1y': 365,
+  '3y': 365 * 3,
+  '5y': 365 * 5,
+};
+
+export function computeHistoryRangeReturnPct(
+  points: AssetHistoryPoint[],
+  range: HistoryRangeId
+): number | null {
+  if (!points || points.length < 2) return null;
+  const last = points[points.length - 1];
+  const lastMs = Date.parse(`${last.date}T00:00:00Z`);
+  if (!Number.isFinite(lastMs) || !(last.price > 0)) return null;
+
+  const cutoffMs = lastMs - RANGE_DAYS[range] * 86400 * 1000;
+  let startIdx = 0;
+  for (let i = 0; i < points.length; i++) {
+    const ms = Date.parse(`${points[i].date}T00:00:00Z`);
+    if (ms >= cutoffMs) {
+      startIdx = i > 0 ? i - 1 : 0;
+      break;
+    }
+  }
+
+  const startPrice = points[startIdx]?.price;
+  if (!Number.isFinite(startPrice) || startPrice <= 0) return null;
+  const pct = ((last.price - startPrice) / startPrice) * 100;
+  return Number.isFinite(pct) ? pct : null;
+}
+
+export type AssetRangeReturns = Record<HistoryRangeId, number | null>;
+
+const RANGE_RETURNS_CACHE = new Map<string, { ts: number; data: AssetRangeReturns }>();
+
+/**
+ * Computes percentage returns over 6M, 1Y, 3Y, and 5Y for any catalog asset expressed
+ * consistently in the target quoteUnit (currency or metal base unit), cached in memory.
+ */
+export async function fetchAssetRangeReturns(
+  asset: CatalogAsset,
+  quoteUnit: string,
+  currentMarket: MarketRatesSnapshot
+): Promise<AssetRangeReturns> {
+  const cleanQuoteUnit = quoteUnit.toUpperCase();
+  const cacheKey = `${asset.id}:${cleanQuoteUnit}`;
+  const cached = RANGE_RETURNS_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.ts < HISTORY_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  // Same currency or same precious-metal family has 0% relative change in itself
+  if (asset.category === 'currency' && asset.symbol.toUpperCase() === cleanQuoteUnit) {
+    const zero: AssetRangeReturns = { '6m': 0, '1y': 0, '3y': 0, '5y': 0 };
+    RANGE_RETURNS_CACHE.set(cacheKey, { ts: Date.now(), data: zero });
+    return zero;
+  }
+  if (
+    asset.category === 'metal' &&
+    ((asset.metalType === 'XAU' && (cleanQuoteUnit === 'XAU' || cleanQuoteUnit === 'XAU-GR')) ||
+      (asset.metalType === 'XAG' && (cleanQuoteUnit === 'XAG' || cleanQuoteUnit === 'XAG-GR')))
+  ) {
+    const zero: AssetRangeReturns = { '6m': 0, '1y': 0, '3y': 0, '5y': 0 };
+    RANGE_RETURNS_CACHE.set(cacheKey, { ts: Date.now(), data: zero });
+    return zero;
+  }
+
+  const series = await fetchAssetHistory5Y(asset, cleanQuoteUnit, currentMarket);
+  let points = series.points;
+
+  // For stocks/ETFs whose native currency differs from cleanQuoteUnit, convert points
+  // into cleanQuoteUnit so BIST (TRY), EU (EUR), US (USD), and Gold/Silver compare apples-to-apples.
+  const seriesCur = (series.currency || '').toUpperCase();
+  if (asset.category === 'stock' && points.length >= 2 && seriesCur && seriesCur !== cleanQuoteUnit) {
+    const todayIso = getTodayISO();
+    const startIso = subtractDaysISO(todayIso, 5 * 365 + 7);
+    const safeRates = sanitizeRates(currentMarket.rates, FALLBACK_RATES_USD);
+
+    const [usdToNative, usdToTarget] = await Promise.all([
+      seriesCur === 'USD'
+        ? Promise.resolve<AssetHistoryPoint[] | null>(null)
+        : fetchUsdToQuoteUnitSeries(seriesCur, startIso, todayIso, safeRates),
+      cleanQuoteUnit === 'USD'
+        ? Promise.resolve<AssetHistoryPoint[] | null>(null)
+        : fetchUsdToQuoteUnitSeries(cleanQuoteUnit, startIso, todayIso, safeRates),
+    ]);
+
+    const liveNativePerUsd = getQuoteUnitMultiplierPerUsd(seriesCur, safeRates);
+    const liveTargetPerUsd = getQuoteUnitMultiplierPerUsd(cleanQuoteUnit, safeRates);
+
+    points = points
+      .map((pt) => {
+        const nativePerUsd =
+          seriesCur === 'USD'
+            ? 1
+            : usdToNative && usdToNative.length > 0
+            ? lookupRateOnOrBefore(usdToNative, pt.date, liveNativePerUsd)
+            : liveNativePerUsd;
+        const targetPerUsd =
+          cleanQuoteUnit === 'USD'
+            ? 1
+            : usdToTarget && usdToTarget.length > 0
+            ? lookupRateOnOrBefore(usdToTarget, pt.date, liveTargetPerUsd)
+            : liveTargetPerUsd;
+        const converted = nativePerUsd > 0 ? (pt.price / nativePerUsd) * targetPerUsd : pt.price;
+        return { date: pt.date, price: converted };
+      })
+      .filter((pt) => Number.isFinite(pt.price) && pt.price > 0);
+  }
+
+  const result: AssetRangeReturns = {
+    '6m': computeHistoryRangeReturnPct(points, '6m'),
+    '1y': computeHistoryRangeReturnPct(points, '1y'),
+    '3y': computeHistoryRangeReturnPct(points, '3y'),
+    '5y': computeHistoryRangeReturnPct(points, '5y'),
+  };
+
+  if (points.length >= 2) {
+    RANGE_RETURNS_CACHE.set(cacheKey, { ts: Date.now(), data: result });
+  }
+  return result;
+}
+
+
