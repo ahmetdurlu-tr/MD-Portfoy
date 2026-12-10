@@ -183,7 +183,7 @@ function loadInitialState(): Persisted2048State {
   };
 }
 
-function loadBestScore(): number {
+export function load2048BestScore(): number {
   try {
     const raw = window.localStorage.getItem(STORAGE_BEST_KEY);
     const num = raw ? Number(raw) : 0;
@@ -228,9 +228,13 @@ function getTileFontSize(value: number): string {
   return 'text-xl sm:text-2xl';
 }
 
-export const Mini2048Card: React.FC = () => {
+interface Mini2048CardProps {
+  onBestScoreChange?: (score: number) => void;
+}
+
+export const Mini2048Card: React.FC<Mini2048CardProps> = ({ onBestScoreChange }) => {
   const [gameState, setGameState] = useState<Persisted2048State>(() => loadInitialState());
-  const [bestScore, setBestScore] = useState<number>(() => loadBestScore());
+  const [bestScore, setBestScore] = useState<number>(() => load2048BestScore());
   const [prevSnapshot, setPrevSnapshot] = useState<{ grid: Grid; score: number } | null>(null);
   const [highlightKeys, setHighlightKeys] = useState<Set<string>>(new Set());
 
@@ -251,13 +255,14 @@ export const Mini2048Card: React.FC = () => {
   useEffect(() => {
     if (gameState.score > bestScore) {
       setBestScore(gameState.score);
+      onBestScoreChange?.(gameState.score);
       try {
         window.localStorage.setItem(STORAGE_BEST_KEY, String(gameState.score));
       } catch {
         // ignore
       }
     }
-  }, [gameState.score, bestScore]);
+  }, [gameState.score, bestScore, onBestScoreChange]);
 
   const handleMove = useCallback(
     (dir: Direction) => {

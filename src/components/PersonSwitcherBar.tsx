@@ -3,17 +3,18 @@ import {
   Baby,
   Briefcase,
   Check,
+  Clock,
   Eye,
   EyeOff,
   GraduationCap,
   Heart,
   Home,
   KeyRound,
-  Lock,
   LockOpen,
   Pencil,
   Star,
   Trash2,
+  Trophy,
   UserRound,
   Users,
   Wallet,
@@ -26,6 +27,10 @@ import {
 } from '../types/portfolio';
 
 export const ALL_PEOPLE_ID = 'all';
+
+const LOCKOUT_DURATION_MS = 15_000;
+const STORAGE_PIN_FAILS_KEY = 'md_portfoy_pin_fails_v1';
+const STORAGE_PIN_LOCK_UNTIL_KEY = 'md_portfoy_pin_lock_until_v1';
 
 const PERSON_ICON_OPTIONS: Array<{
   id: PersonIconId;
@@ -69,20 +74,52 @@ export function inferPersonIcon(name: string, index = 0): PersonIconId {
   return FALLBACK_ICON_CYCLE[index % FALLBACK_ICON_CYCLE.length];
 }
 
-function renderPersonIcon(iconId: PersonIconId | undefined, name: string, index: number, className: string) {
+function renderPersonIcon(
+  iconId: PersonIconId | undefined,
+  name: string,
+  index: number,
+  className: string
+) {
   const resolved = iconId || inferPersonIcon(name, index);
   const found = PERSON_ICON_OPTIONS.find((opt) => opt.id === resolved) || PERSON_ICON_OPTIONS[1];
   const IconComp = found.Icon;
   return <IconComp className={className} />;
 }
 
-type PrivacyPanelState =
-  | 'closed'
-  | 'choose'
-  | 'create'
-  | 'unlock'
-  | 'unlocked_actions'
-  | 'change';
+function formatLockoutTimer(ms: number): string {
+  const clamped = Math.max(0, Math.min(LOCKOUT_DURATION_MS, Math.ceil(ms)));
+  const secs = Math.floor(clamped / 1000);
+  const remMs = clamped % 1000;
+  const centis = Math.floor(remMs / 10);
+  const sub = (remMs % 10) * 10;
+  return `${String(secs).padStart(2, '0')}.${String(centis).padStart(2, '0')}.${String(sub).padStart(
+    2,
+    '0'
+  )}`;
+}
+
+function loadStoredFailCount(): number {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_PIN_FAILS_KEY);
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) && parsed > 0 && parsed < 3 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function loadStoredLockUntil(): number {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_PIN_LOCK_UNTIL_KEY);
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) && parsed > Date.now() ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+type ModalPinStep = 'closed' | 'create' | 'verify_old' | 'enter_new';
+type UnlockTarget = 'portfolio' | 'manager';
 
 interface PersonSwitcherBarProps {
   people: PortfolioPerson[];
@@ -92,6 +129,7 @@ interface PersonSwitcherBarProps {
   privacyMode: PortfolioPrivacyMode;
   privacyPin?: string;
   isPortfolioHidden: boolean;
+  best2048Score: number;
   onSelectPerson: (personId: string) => void;
   onAddPerson: (name: string, icon: PersonIconId) => Promise<void> | void;
   onUpdatePerson: (personId: string, newName: string, icon: PersonIconId) => Promise<void> | void;
@@ -109,6 +147,7 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
   privacyMode,
   privacyPin,
   isPortfolioHidden,
+  best2048Score,
   onSelectPerson,
   onAddPerson,
   onUpdatePerson,
@@ -129,17 +168,27 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // Inline privacy PIN strip state
-  const [privacyPanel, setPrivacyPanel] = useState<PrivacyPanelState>('closed');
-  const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState('');
-  const [modalPinMode, setModalPinMode] = useState<'closed' | 'create' | 'change'>('closed');
+  // Modal top privacy flow state (create / 2-step verify_old -> enter_new)
+  const [modalPinStep, setModalPinStep] = useState<ModalPinStep>('closed');
   const [modalPinInput, setModalPinInput] = useState('');
   const [modalPinError, setModalPinError] = useState('');
-  const pinInputRef = useRef<HTMLInputElement>(null);
-  const eyeLongPressTimerRef = useRef<number | null>(null);
-  const eyeLongPressedRef = useRef(false);
+  const modalPinInputRef = useRef<HTMLInputElement>(null);
 
+  // Top-bar same-row unlock prompt + 3-attempt 15s lockout timer
+  const [unlockPromptOpen, setUnlockPromptOpen] = useState(false);
+  const [unlockTarget, setUnlockTarget] = useState<UnlockTarget>('portfolio');
+  const [unlockPinInput, setUnlockPinInput] = useState('');
+  const [unlockPinError, setUnlockPinError] = useState('');
+  const [failedAttempts, setFailedAttempts] = useState<number>(() => loadStoredFailCount());
+  const [lockoutUntil, setLockoutUntil] = useState<number>(() => loadStoredLockUntil());
+  const [lockoutRemainingMs, setLockoutRemainingMs] = useState<number>(() =>
+    Math.max(0, loadStoredLockUntil() - Date.now())
+  );
+  const unlockInputRef = useRef<HTMLInputElement>(null);
+
+  const isLockedOut = lockoutRemainingMs > 0;
+
+  // Reset modal sub-states when modal closes
   useEffect(() => {
     if (!managerOpen) {
       setNewPersonName('');
@@ -149,141 +198,269 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
       setEditingName('');
       setConfirmDeleteId(null);
       setErrorMsg('');
-      setModalPinMode('closed');
+      setModalPinStep('closed');
       setModalPinInput('');
       setModalPinError('');
     }
   }, [managerOpen, people.length]);
 
+  // Auto-focus modal PIN input on step change
   useEffect(() => {
-    if (isPortfolioHidden && managerOpen) {
-      setManagerOpen(false);
-    }
-  }, [isPortfolioHidden, managerOpen]);
-
-  useEffect(() => {
-    return () => {
-      if (eyeLongPressTimerRef.current !== null) {
-        window.clearTimeout(eyeLongPressTimerRef.current);
-      }
-    };
-  }, []);
-
-  // Auto-focus numeric PIN input whenever entering a PIN-entry panel
-  useEffect(() => {
-    if (privacyPanel === 'create' || privacyPanel === 'unlock' || privacyPanel === 'change') {
+    if (modalPinStep !== 'closed') {
       window.setTimeout(() => {
-        pinInputRef.current?.focus();
+        modalPinInputRef.current?.focus();
       }, 40);
     }
-  }, [privacyPanel]);
+  }, [modalPinStep]);
 
-  const startEyeLongPress = () => {
-    eyeLongPressedRef.current = false;
-    if (privacyMode !== 'none') return;
-    if (eyeLongPressTimerRef.current !== null) {
-      window.clearTimeout(eyeLongPressTimerRef.current);
+  // Auto-focus top-bar unlock input whenever prompt opens & not locked out
+  useEffect(() => {
+    if (unlockPromptOpen && !isLockedOut) {
+      window.setTimeout(() => {
+        unlockInputRef.current?.focus();
+      }, 40);
     }
-    eyeLongPressTimerRef.current = window.setTimeout(() => {
-      eyeLongPressedRef.current = true;
-      setPinInput('');
-      setPinError('');
-      setPrivacyPanel('choose');
-    }, 550);
-  };
+  }, [unlockPromptOpen, isLockedOut]);
 
-  const cancelEyeLongPress = () => {
-    if (eyeLongPressTimerRef.current !== null) {
-      window.clearTimeout(eyeLongPressTimerRef.current);
-      eyeLongPressTimerRef.current = null;
+  // High-precision 15.00.00 countdown ticker while locked out
+  useEffect(() => {
+    if (lockoutUntil <= 0) {
+      setLockoutRemainingMs(0);
+      return;
+    }
+
+    const tick = () => {
+      const rem = lockoutUntil - Date.now();
+      if (rem <= 0) {
+        setLockoutRemainingMs(0);
+        setLockoutUntil(0);
+        setUnlockPinError('');
+        setUnlockPinInput('');
+        try {
+          window.localStorage.removeItem(STORAGE_PIN_LOCK_UNTIL_KEY);
+          window.localStorage.removeItem(STORAGE_PIN_FAILS_KEY);
+        } catch {
+          // ignore
+        }
+        return false;
+      }
+      setLockoutRemainingMs(rem);
+      return true;
+    };
+
+    if (!tick()) return;
+    const intervalId = window.setInterval(() => {
+      if (!tick()) {
+        window.clearInterval(intervalId);
+      }
+    }, 33);
+
+    return () => window.clearInterval(intervalId);
+  }, [lockoutUntil]);
+
+  // Clear unlock prompt if mode stops being locked PIN
+  useEffect(() => {
+    if (privacyMode !== 'pin' || !isPortfolioHidden) {
+      setUnlockPromptOpen(false);
+      setUnlockPinInput('');
+      setUnlockPinError('');
+    }
+  }, [privacyMode, isPortfolioHidden]);
+
+  const persistLockoutState = (fails: number, until: number) => {
+    try {
+      if (fails > 0) {
+        window.localStorage.setItem(STORAGE_PIN_FAILS_KEY, String(fails));
+      } else {
+        window.localStorage.removeItem(STORAGE_PIN_FAILS_KEY);
+      }
+      if (until > Date.now()) {
+        window.localStorage.setItem(STORAGE_PIN_LOCK_UNTIL_KEY, String(until));
+      } else {
+        window.localStorage.removeItem(STORAGE_PIN_LOCK_UNTIL_KEY);
+      }
+    } catch {
+      // ignore
     }
   };
 
   const handleEyeClick = () => {
-    if (eyeLongPressedRef.current) {
-      eyeLongPressedRef.current = false;
-      return;
-    }
-    setPinInput('');
-    setPinError('');
-
+    // 1. First-time (unset): Eye opens Kişi Portföyleri directly
     if (privacyMode === 'unset') {
-      setPrivacyPanel((prev) => (prev === 'closed' ? 'choose' : 'closed'));
+      setManagerOpen(true);
       return;
     }
 
+    // 2. Passwordless (none): Eye directly toggles hidden/shown
     if (privacyMode === 'none') {
-      setPrivacyPanel('closed');
       onSetPortfolioHidden(!isPortfolioHidden);
       return;
     }
 
-    // privacyMode === 'pin'
+    // 3. PIN-protected (pin)
     if (isPortfolioHidden) {
-      setPrivacyPanel((prev) => (prev === 'unlock' ? 'closed' : 'unlock'));
+      if (unlockPromptOpen && unlockTarget === 'portfolio') {
+        setUnlockPromptOpen(false);
+        setUnlockPinInput('');
+        setUnlockPinError('');
+      } else {
+        setUnlockTarget('portfolio');
+        setUnlockPinInput('');
+        setUnlockPinError('');
+        setUnlockPromptOpen(true);
+      }
     } else {
-      setPrivacyPanel('closed');
       onSetPortfolioHidden(true);
+      setUnlockPromptOpen(false);
     }
   };
 
-  const handlePinDigitsChange = (raw: string) => {
+  const handlePencilClick = () => {
+    // 1. First-time (unset): Pencil opens Kişi Portföyleri directly
+    if (privacyMode === 'unset') {
+      setManagerOpen(true);
+      return;
+    }
+
+    // 2. Passwordless (none) or already unlocked: open Kişi Portföyleri directly
+    if (privacyMode === 'none' || !isPortfolioHidden) {
+      setManagerOpen(true);
+      return;
+    }
+
+    // 3. PIN-protected and currently locked: require PIN first, then open Kişi Portföyleri
+    if (unlockPromptOpen && unlockTarget === 'manager') {
+      setUnlockPromptOpen(false);
+      setUnlockPinInput('');
+      setUnlockPinError('');
+    } else {
+      setUnlockTarget('manager');
+      setUnlockPinInput('');
+      setUnlockPinError('');
+      setUnlockPromptOpen(true);
+    }
+  };
+
+  const verifyUnlockPin = (candidate: string) => {
+    if (isLockedOut) return;
+
+    if (candidate.length !== 6) {
+      setUnlockPinInput('');
+      setUnlockPinError('6 haneli şifre gir');
+      return;
+    }
+
+    if (candidate === privacyPin) {
+      setFailedAttempts(0);
+      setLockoutUntil(0);
+      setLockoutRemainingMs(0);
+      persistLockoutState(0, 0);
+      setUnlockPinInput('');
+      setUnlockPinError('');
+      setUnlockPromptOpen(false);
+      onSetPortfolioHidden(false);
+      if (unlockTarget === 'manager') {
+        setManagerOpen(true);
+      }
+      return;
+    }
+
+    // Wrong 6-digit PIN: track attempts, lock out for 15s on 3rd failure
+    const nextFails = failedAttempts + 1;
+    setUnlockPinInput('');
+    if (nextFails >= 3) {
+      const until = Date.now() + LOCKOUT_DURATION_MS;
+      setFailedAttempts(0);
+      setLockoutUntil(until);
+      setLockoutRemainingMs(LOCKOUT_DURATION_MS);
+      setUnlockPinError('');
+      persistLockoutState(0, until);
+    } else {
+      const remainingTries = 3 - nextFails;
+      setFailedAttempts(nextFails);
+      setUnlockPinError(`Hatalı şifre (${remainingTries} hak)`);
+      persistLockoutState(nextFails, 0);
+    }
+  };
+
+  const handleUnlockInputChange = (raw: string) => {
+    if (isLockedOut) return;
     const digitsOnly = raw.replace(/\D/g, '');
     if (digitsOnly.length > 6) {
-      setPinInput(digitsOnly.slice(0, 6));
-      setPinError('6 haneli şifre gir');
+      setUnlockPinInput('');
+      setUnlockPinError('6 haneli şifre gir');
       return;
     }
-    setPinInput(digitsOnly);
-    if (pinError) setPinError('');
+    setUnlockPinInput(digitsOnly);
+    if (unlockPinError) setUnlockPinError('');
 
-    // Instant unlock when 6th digit matches in unlock mode
-    if (privacyPanel === 'unlock' && digitsOnly.length === 6) {
+    if (digitsOnly.length === 6) {
+      verifyUnlockPin(digitsOnly);
+    }
+  };
+
+  const handleUnlockSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    verifyUnlockPin(unlockPinInput);
+  };
+
+  // Modal PIN handlers (Create + 2-Step Change: Verify Old -> Enter New)
+  const handleModalPinInputChange = (raw: string) => {
+    const digitsOnly = raw.replace(/\D/g, '');
+    if (digitsOnly.length > 6) {
+      setModalPinInput('');
+      setModalPinError('6 haneli şifre gir');
+      return;
+    }
+    setModalPinInput(digitsOnly);
+    if (modalPinError) setModalPinError('');
+
+    if (modalPinStep === 'verify_old' && digitsOnly.length === 6) {
       if (digitsOnly === privacyPin) {
-        onSetPortfolioHidden(false);
-        setPinInput('');
-        setPinError('');
-        setPrivacyPanel('unlocked_actions');
+        setModalPinInput('');
+        setModalPinError('');
+        setModalPinStep('enter_new');
       } else {
-        setPinError('Hatalı şifre');
-        setPinInput('');
+        setModalPinInput('');
+        setModalPinError('Eski şifre hatalı');
       }
     }
   };
 
-  const handlePinSubmit = async (e: React.FormEvent) => {
+  const handleModalPinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pinInput.length !== 6) {
-      setPinError('6 haneli şifre gir');
+    const clean = modalPinInput.replace(/\D/g, '');
+    if (clean.length !== 6) {
+      setModalPinInput('');
+      setModalPinError('6 haneli şifre gir');
       return;
     }
 
-    if (privacyPanel === 'create') {
-      await onSetPrivacyPin(pinInput, true);
-      setPinInput('');
-      setPinError('');
-      setPrivacyPanel('closed');
-      return;
-    }
-
-    if (privacyPanel === 'change') {
-      await onSetPrivacyPin(pinInput, false);
-      setPinInput('');
-      setPinError('');
-      setPrivacyPanel('closed');
-      return;
-    }
-
-    if (privacyPanel === 'unlock') {
-      if (pinInput === privacyPin) {
-        onSetPortfolioHidden(false);
-        setPinInput('');
-        setPinError('');
-        setPrivacyPanel('unlocked_actions');
+    if (modalPinStep === 'verify_old') {
+      if (clean === privacyPin) {
+        setModalPinInput('');
+        setModalPinError('');
+        setModalPinStep('enter_new');
       } else {
-        setPinError('Hatalı şifre');
-        setPinInput('');
+        setModalPinInput('');
+        setModalPinError('Eski şifre hatalı');
       }
+      return;
+    }
+
+    if (modalPinStep === 'create') {
+      await onSetPrivacyPin(clean, true);
+      setModalPinInput('');
+      setModalPinError('');
+      setModalPinStep('closed');
+      return;
+    }
+
+    if (modalPinStep === 'enter_new') {
+      await onSetPrivacyPin(clean, false);
+      setModalPinInput('');
+      setModalPinError('');
+      setModalPinStep('closed');
     }
   };
 
@@ -311,7 +488,6 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
       await onAddPerson(trimmed, finalIcon);
       setNewPersonName('');
       setIconManuallyPicked(false);
-      setManagerOpen(false);
     } finally {
       setBusy(false);
     }
@@ -356,6 +532,17 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
     }
   };
 
+  const showPersonTabs =
+    privacyMode === 'none' || (privacyMode === 'pin' && !isPortfolioHidden);
+
+  const modalPlaceholder =
+    modalPinError ||
+    (modalPinStep === 'create'
+      ? '6 haneli şifre oluştur'
+      : modalPinStep === 'verify_old'
+      ? 'Eski 6 haneli şifreyi gir'
+      : 'Yeni 6 haneli şifre oluştur');
+
   return (
     <>
       <section
@@ -363,29 +550,16 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
         aria-label="Kişi Bazlı Portföy Seçimi ve Gizlilik"
         className="rounded-2xl bg-white dark:bg-[#121824] border border-slate-200/80 dark:border-[#1F293B] px-3 py-2.5 sm:px-4 sm:py-3"
       >
-        {/* Single Row: [Eye] | ([Equal-Width Person Tabs] + [Tümü] [Pencil]) OR (Inline Same-Row Privacy Control) */}
         <div className="flex items-center justify-between gap-1.5 sm:gap-2 min-h-[38px]">
-          {/* Leftmost: Discreet Minimal Eye Toggle Button */}
+          {/* Leftmost: Discreet Minimal Eye Button */}
           <button
             id="btn-portfolio-privacy-eye"
             type="button"
             onClick={handleEyeClick}
-            onPointerDown={startEyeLongPress}
-            onPointerUp={cancelEyeLongPress}
-            onPointerLeave={cancelEyeLongPress}
-            onPointerCancel={cancelEyeLongPress}
-            onContextMenu={(e) => {
-              if (privacyMode === 'none') {
-                e.preventDefault();
-                setPinInput('');
-                setPinError('');
-                setPrivacyPanel('choose');
-              }
-            }}
             aria-label={isPortfolioHidden ? 'Görünümü aç' : 'Görünümü gizle'}
             title={isPortfolioHidden ? 'Görünümü aç' : 'Görünümü gizle'}
             className={`min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-xl border transition-colors shrink-0 cursor-pointer ${
-              privacyPanel !== 'closed'
+              unlockPromptOpen
                 ? 'bg-[#B88926]/12 dark:bg-[#D4A853]/15 border-[#B88926]/50 dark:border-[#D4A853]/50 text-[#8A5A00] dark:text-[#F5C542]'
                 : 'bg-slate-100 hover:bg-slate-200/80 dark:bg-[#192132] dark:hover:bg-[#222D42] border-slate-200/80 dark:border-[#243046] text-slate-500 hover:text-slate-800 dark:text-[#94A3B8] dark:hover:text-white'
             }`}
@@ -397,177 +571,41 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
             )}
           </button>
 
-          {privacyPanel === 'closed' ? (
-            <>
-              {/* Center: Equal-Width Person Tabs with Lucide Icons */}
-              <div
-                role="tablist"
-                aria-label="Kişiler"
-                className="grid grid-flow-col auto-cols-[minmax(88px,1fr)] sm:auto-cols-[minmax(104px,1fr)] gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1 py-0.5"
-              >
-                {people.map((person, index) => {
-                  const active = selectedPersonId === person.id;
-                  const count = assetCountByPerson[person.id] || 0;
-                  return (
-                    <button
-                      key={person.id}
-                      id={`btn-person-tab-${person.id}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => onSelectPerson(person.id)}
-                      title={person.name}
-                      className={`w-full min-w-0 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs sm:text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer border ${
-                        active
-                          ? 'bg-[#B88926]/12 dark:bg-[#D4A853]/15 border-[#B88926]/50 dark:border-[#D4A853]/50 text-[#8A5A00] dark:text-[#F5C542]'
-                          : 'bg-slate-50/80 dark:bg-[#0E141F] border-slate-200/70 dark:border-[#1E293D] text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#161F30]'
-                      }`}
-                    >
-                      {renderPersonIcon(
-                        person.icon,
-                        person.name,
-                        index,
-                        `w-3.5 h-3.5 shrink-0 ${
-                          active
-                            ? 'text-[#9E741D] dark:text-[#F5C542]'
-                            : 'text-slate-400 dark:text-[#64748B]'
-                        }`
-                      )}
-                      <span className="truncate">{person.name}</span>
-                      {count > 0 && !isPortfolioHidden && (
-                        <span
-                          className={`font-num text-[11px] shrink-0 ${
-                            active
-                              ? 'text-[#8A5A00]/80 dark:text-[#F5C542]/80'
-                              : 'text-slate-400 dark:text-[#64748B]'
-                          }`}
-                        >
-                          ({count})
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Right Side: Icon-Only Tümü Button (when 2+ people) + Pencil (only when unlocked/visible) */}
-              {(people.length > 1 || !isPortfolioHidden) && (
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {people.length > 1 && (
-                    <button
-                      id="btn-person-tab-all"
-                      type="button"
-                      role="tab"
-                      aria-selected={selectedPersonId === ALL_PEOPLE_ID}
-                      aria-label="Tümü — tüm kişilerin birleşik portföyü"
-                      onClick={() => onSelectPerson(ALL_PEOPLE_ID)}
-                      title={
-                        totalAssetCount > 0 && !isPortfolioHidden
-                          ? `Tümü (${totalAssetCount})`
-                          : 'Tümü — Birleşik portföy'
-                      }
-                      className={`min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-xl transition-colors shrink-0 cursor-pointer border ${
-                        selectedPersonId === ALL_PEOPLE_ID
-                          ? 'bg-[#B88926]/12 dark:bg-[#D4A853]/15 border-[#B88926]/50 dark:border-[#D4A853]/50 text-[#8A5A00] dark:text-[#F5C542]'
-                          : 'bg-slate-100 hover:bg-slate-200/80 dark:bg-[#192132] dark:hover:bg-[#222D42] border-slate-200/80 dark:border-[#243046] text-slate-600 hover:text-slate-900 dark:text-[#CBD5E1] dark:hover:text-white'
-                      }`}
-                    >
-                      <Users className="w-4 h-4" />
-                    </button>
-                  )}
-
-                  {!isPortfolioHidden && (
-                    <button
-                      id="btn-manage-people"
-                      type="button"
-                      onClick={() => setManagerOpen(true)}
-                      aria-label="Kişi portföylerini yönet (ekle, düzenle, sil)"
-                      title="Kişi Portföyleri (Ekle / Düzenle / Sil)"
-                      className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-[#192132] dark:hover:bg-[#222D42] border border-slate-200/80 dark:border-[#243046] text-slate-600 hover:text-slate-900 dark:text-[#CBD5E1] dark:hover:text-white transition-colors cursor-pointer"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              )}
-            </>
-          ) : (
+          {/* CENTER CONTENT — Depends on Privacy State & Unlock Prompt */}
+          {unlockPromptOpen && privacyMode === 'pin' && isPortfolioHidden ? (
             <div
               id="portfolio-privacy-strip"
               className="flex-1 min-w-0 flex items-center gap-1.5"
             >
-              {/* 1. First-time Setup Choice on Same Row: Şifre oluştur | Şifresiz kullan | X */}
-              {privacyPanel === 'choose' && (
-                <>
-                  <div className="flex-1 min-w-0 grid grid-cols-2 gap-1.5">
-                    <button
-                      id="btn-privacy-choose-pin"
-                      type="button"
-                      onClick={() => {
-                        setPinInput('');
-                        setPinError('');
-                        setPrivacyPanel('create');
-                      }}
-                      className="w-full h-9 px-2 rounded-xl bg-[#B88926]/12 dark:bg-[#D4A853]/15 border border-[#B88926]/45 dark:border-[#D4A853]/45 text-[#8A5A00] dark:text-[#F5C542] inline-flex items-center justify-center gap-1 text-[11.5px] sm:text-xs font-semibold hover:bg-[#B88926]/20 dark:hover:bg-[#D4A853]/25 transition-colors cursor-pointer"
-                    >
-                      <KeyRound className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">Şifre oluştur</span>
-                    </button>
-
-                    <button
-                      id="btn-privacy-choose-none"
-                      type="button"
-                      onClick={async () => {
-                        await onSetPrivacyPasswordless(true);
-                        setPrivacyPanel('closed');
-                      }}
-                      className="w-full h-9 px-2 rounded-xl bg-slate-100 dark:bg-[#192132] border border-slate-200/80 dark:border-[#263248] text-slate-700 dark:text-[#CBD5E1] inline-flex items-center justify-center gap-1 text-[11.5px] sm:text-xs font-semibold hover:bg-slate-200/80 dark:hover:bg-[#222D42] transition-colors cursor-pointer"
-                    >
-                      <LockOpen className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">Şifresiz kullan</span>
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setPrivacyPanel('closed')}
-                    aria-label="Kapat"
-                    className="min-w-[34px] min-h-[36px] inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#1C2538] shrink-0 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </>
-              )}
-
-              {/* 2. Create / Change / Unlock 6-Digit Numeric PIN on Same Row */}
-              {(privacyPanel === 'create' ||
-                privacyPanel === 'change' ||
-                privacyPanel === 'unlock') && (
+              {isLockedOut ? (
+                <div
+                  id="portfolio-pin-lockout"
+                  className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-red-50/90 dark:bg-red-950/35 border border-red-300/80 dark:border-red-900/60 flex items-center justify-center gap-2 text-xs font-semibold text-[#DC2626] dark:text-[#FCA5A5]"
+                >
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden xs:inline">Bekleme</span>
+                  <span className="font-num text-xs sm:text-sm tracking-wider">
+                    {formatLockoutTimer(lockoutRemainingMs)}
+                  </span>
+                </div>
+              ) : (
                 <form
-                  onSubmit={handlePinSubmit}
+                  onSubmit={handleUnlockSubmit}
                   className="flex-1 min-w-0 flex items-center gap-1.5"
                 >
                   <input
-                    ref={pinInputRef}
+                    ref={unlockInputRef}
                     id="input-portfolio-pin"
-                    type={privacyPanel === 'unlock' ? 'password' : 'text'}
+                    type="password"
                     inputMode="numeric"
                     pattern="[0-9]*"
                     autoComplete="off"
                     maxLength={12}
-                    value={pinInput}
-                    onChange={(e) => handlePinDigitsChange(e.target.value)}
-                    placeholder={
-                      pinError
-                        ? pinError
-                        : privacyPanel === 'create'
-                        ? '6 haneli şifre oluştur'
-                        : privacyPanel === 'change'
-                        ? 'Yeni 6 haneli şifre'
-                        : '6 haneli şifre'
-                    }
-                    className={`flex-1 min-w-0 min-h-[36px] px-3 py-1 rounded-xl bg-slate-50 dark:bg-[#0E141F] border text-xs sm:text-sm font-num font-semibold tracking-[0.26em] text-slate-900 dark:text-[#F1F5F9] placeholder:tracking-normal placeholder:font-sans placeholder:font-normal placeholder:text-xs focus:outline-none ${
-                      pinError
+                    value={unlockPinInput}
+                    onChange={(e) => handleUnlockInputChange(e.target.value)}
+                    placeholder={unlockPinError || '6 haneli şifreyi gir'}
+                    className={`flex-1 min-w-0 h-9 px-3 py-1 rounded-xl bg-slate-50 dark:bg-[#0E141F] border text-xs sm:text-sm font-num font-semibold tracking-[0.26em] text-slate-900 dark:text-[#F1F5F9] placeholder:tracking-normal placeholder:font-sans placeholder:font-normal placeholder:text-xs focus:outline-none ${
+                      unlockPinError
                         ? 'border-[#DC2626] dark:border-[#EF4444] placeholder:text-[#DC2626] dark:placeholder:text-[#EF4444]'
                         : 'border-slate-200 dark:border-[#263248] placeholder:text-slate-400 dark:placeholder:text-[#64748B] focus:border-[#B88926] dark:focus:border-[#D4A853]'
                     }`}
@@ -581,93 +619,146 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
                   >
                     <Check className="w-4 h-4" />
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPinInput('');
-                      setPinError('');
-                      setPrivacyPanel(
-                        privacyPanel === 'change' ? 'unlocked_actions' : 'closed'
-                      );
-                    }}
-                    aria-label="Vazgeç"
-                    className="min-w-[34px] min-h-[36px] inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#1C2538] shrink-0 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
                 </form>
               )}
 
-              {/* 3. Unlocked Management Compact Icon Buttons on Same Row */}
-              {privacyPanel === 'unlocked_actions' && (
-                <>
-                  <div className="flex-1 min-w-0 grid grid-cols-3 gap-1">
-                    <button
-                      id="btn-privacy-change-pin"
-                      type="button"
-                      onClick={() => {
-                        setPinInput('');
-                        setPinError('');
-                        setPrivacyPanel('change');
-                      }}
-                      title="6 haneli şifreyi değiştir"
-                      className="min-w-0 min-h-[36px] px-1.5 rounded-xl bg-slate-100 dark:bg-[#192132] border border-slate-200/80 dark:border-[#263248] text-slate-700 dark:text-[#CBD5E1] hover:border-[#B88926]/50 dark:hover:border-[#D4A853]/50 inline-flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer"
-                    >
-                      <KeyRound className="w-3.5 h-3.5 text-[#9E741D] dark:text-[#D4A853] shrink-0" />
-                      <span className="truncate">Değiştir</span>
-                    </button>
-
-                    <button
-                      id="btn-privacy-switch-passwordless"
-                      type="button"
-                      onClick={async () => {
-                        await onSetPrivacyPasswordless(false);
-                        setPrivacyPanel('closed');
-                      }}
-                      title="Şifreyi kaldır ve şifresiz kullan"
-                      className="min-w-0 min-h-[36px] px-1.5 rounded-xl bg-slate-100 dark:bg-[#192132] border border-slate-200/80 dark:border-[#263248] text-slate-700 dark:text-[#CBD5E1] hover:border-[#B88926]/50 dark:hover:border-[#D4A853]/50 inline-flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer"
-                    >
-                      <LockOpen className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">Şifresiz</span>
-                    </button>
-
-                    <button
-                      id="btn-privacy-lock-now"
-                      type="button"
-                      onClick={() => {
-                        onSetPortfolioHidden(true);
-                        setPrivacyPanel('closed');
-                      }}
-                      title="Gizle ve kilitle"
-                      className="min-w-0 min-h-[36px] px-1.5 rounded-xl bg-[#B88926]/12 dark:bg-[#D4A853]/15 border border-[#B88926]/45 dark:border-[#D4A853]/45 text-[#8A5A00] dark:text-[#F5C542] inline-flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer"
-                    >
-                      <Lock className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">Kilitle</span>
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setPrivacyPanel('closed')}
-                    aria-label="Kapat"
-                    className="min-w-[34px] min-h-[36px] inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#1C2538] shrink-0 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setUnlockPromptOpen(false);
+                  setUnlockPinInput('');
+                  setUnlockPinError('');
+                }}
+                aria-label="Vazgeç"
+                className="min-w-[34px] min-h-[36px] inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#1C2538] shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
+          ) : (
+            <>
+              {/* State A: First-Time (unset) — Prompt right after closed eye */}
+              {privacyMode === 'unset' && (
+                <button
+                  type="button"
+                  onClick={() => setManagerOpen(true)}
+                  className="flex-1 min-w-0 min-h-[36px] px-2 text-left sm:text-center text-xs sm:text-[13px] font-medium text-slate-500 dark:text-[#94A3B8] hover:text-slate-800 dark:hover:text-[#E2E8F0] transition-colors truncate cursor-pointer"
+                >
+                  Portföy oluşturmak için göz ikonuna tıklayın
+                </button>
+              )}
+
+              {/* State B: PIN-Protected & Locked — Discreet 2048 Best Score */}
+              {privacyMode === 'pin' && isPortfolioHidden && (
+                <div
+                  id="portfolio-bar-2048-best"
+                  className="flex-1 min-w-0 min-h-[36px] px-2 inline-flex items-center justify-center gap-1.5 text-xs sm:text-[13px] text-slate-600 dark:text-[#CBD5E1] select-none"
+                >
+                  <Trophy className="w-3.5 h-3.5 text-[#9E741D] dark:text-[#D4A853] shrink-0" />
+                  <span className="truncate font-medium">
+                    2048 En İyi{' '}
+                    <strong className="font-num font-bold text-[#9E741D] dark:text-[#F5C542]">
+                      ({best2048Score})
+                    </strong>
+                  </span>
+                </div>
+              )}
+
+              {/* State C: Passwordless OR Unlocked PIN — Equal-Width Person Tabs with Visible Scrollbar */}
+              {showPersonTabs && (
+                <div
+                  role="tablist"
+                  aria-label="Kişiler"
+                  className="grid grid-flow-col auto-cols-[minmax(88px,1fr)] sm:auto-cols-[minmax(104px,1fr)] gap-1.5 overflow-x-auto person-tabs-scroll min-w-0 flex-1 py-0.5"
+                >
+                  {people.map((person, index) => {
+                    const active = selectedPersonId === person.id;
+                    const count = assetCountByPerson[person.id] || 0;
+                    return (
+                      <button
+                        key={person.id}
+                        id={`btn-person-tab-${person.id}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => onSelectPerson(person.id)}
+                        title={person.name}
+                        className={`w-full min-w-0 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs sm:text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer border ${
+                          active
+                            ? 'bg-[#B88926]/12 dark:bg-[#D4A853]/15 border-[#B88926]/50 dark:border-[#D4A853]/50 text-[#8A5A00] dark:text-[#F5C542]'
+                            : 'bg-slate-50/80 dark:bg-[#0E141F] border-slate-200/70 dark:border-[#1E293D] text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#161F30]'
+                        }`}
+                      >
+                        {renderPersonIcon(
+                          person.icon,
+                          person.name,
+                          index,
+                          `w-3.5 h-3.5 shrink-0 ${
+                            active
+                              ? 'text-[#9E741D] dark:text-[#F5C542]'
+                              : 'text-slate-400 dark:text-[#64748B]'
+                          }`
+                        )}
+                        <span className="truncate">{person.name}</span>
+                        {count > 0 && !isPortfolioHidden && (
+                          <span
+                            className={`font-num text-[11px] shrink-0 ${
+                              active
+                                ? 'text-[#8A5A00]/80 dark:text-[#F5C542]/80'
+                                : 'text-slate-400 dark:text-[#64748B]'
+                            }`}
+                          >
+                            ({count})
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Right Side: Icon-Only Tümü (when person tabs shown & 2+ people) + Pencil (Always Right) */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {showPersonTabs && people.length > 1 && (
+                  <button
+                    id="btn-person-tab-all"
+                    type="button"
+                    role="tab"
+                    aria-selected={selectedPersonId === ALL_PEOPLE_ID}
+                    aria-label="Tümü — tüm kişilerin birleşik portföyü"
+                    onClick={() => onSelectPerson(ALL_PEOPLE_ID)}
+                    title={
+                      totalAssetCount > 0 && !isPortfolioHidden
+                        ? `Tümü (${totalAssetCount})`
+                        : 'Tümü — Birleşik portföy'
+                    }
+                    className={`min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-xl transition-colors shrink-0 cursor-pointer border ${
+                      selectedPersonId === ALL_PEOPLE_ID
+                        ? 'bg-[#B88926]/12 dark:bg-[#D4A853]/15 border-[#B88926]/50 dark:border-[#D4A853]/50 text-[#8A5A00] dark:text-[#F5C542]'
+                        : 'bg-slate-100 hover:bg-slate-200/80 dark:bg-[#192132] dark:hover:bg-[#222D42] border-slate-200/80 dark:border-[#243046] text-slate-600 hover:text-slate-900 dark:text-[#CBD5E1] dark:hover:text-white'
+                    }`}
+                  >
+                    <Users className="w-4 h-4" />
+                  </button>
+                )}
+
+                <button
+                  id="btn-manage-people"
+                  type="button"
+                  onClick={handlePencilClick}
+                  aria-label="Kişi portföyleri"
+                  title="Kişi Portföyleri"
+                  className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-[#192132] dark:hover:bg-[#222D42] border border-slate-200/80 dark:border-[#243046] text-slate-600 hover:text-slate-900 dark:text-[#CBD5E1] dark:hover:text-white transition-colors cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </>
           )}
         </div>
-        {privacyPanel !== 'closed' && pinError && (
-          <div className="mt-1.5 pl-11 text-[11px] font-medium text-[#DC2626] dark:text-[#EF4444]">
-            {pinError}
-          </div>
-        )}
       </section>
 
-      {/* All Person Management Modal (Add + Icon Pick + Rename + Delete) */}
+      {/* Kişi Portföyleri Modal */}
       {managerOpen && (
         <div
           id="modal-person-manager"
@@ -698,7 +789,91 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
 
             {/* Body */}
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-4">
-              {/* Add New Person Form + Lucide Icon Selector */}
+              {/* TOP: Equal-Width Şifre oluştur (or Şifre değiştir) & Şifresiz kullan Buttons */}
+              <div className="pb-3.5 border-b border-slate-200/80 dark:border-[#1E293D]">
+                {modalPinStep === 'closed' ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      id="btn-modal-privacy-pin"
+                      type="button"
+                      onClick={() => {
+                        setModalPinInput('');
+                        setModalPinError('');
+                        setModalPinStep(privacyMode === 'pin' ? 'verify_old' : 'create');
+                      }}
+                      className={`w-full h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                        privacyMode === 'pin'
+                          ? 'bg-[#B88926]/12 dark:bg-[#D4A853]/15 border-[#B88926]/55 dark:border-[#D4A853]/55 text-[#8A5A00] dark:text-[#F5C542]'
+                          : 'bg-[#B88926]/12 dark:bg-[#D4A853]/15 border-[#B88926]/45 dark:border-[#D4A853]/45 text-[#8A5A00] dark:text-[#F5C542] hover:bg-[#B88926]/20 dark:hover:bg-[#D4A853]/25'
+                      }`}
+                    >
+                      <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
+                        {privacyMode === 'pin' ? 'Şifre değiştir' : 'Şifre oluştur'}
+                      </span>
+                    </button>
+
+                    <button
+                      id="btn-modal-privacy-none"
+                      type="button"
+                      onClick={async () => {
+                        await onSetPrivacyPasswordless(
+                          privacyMode === 'unset' ? true : isPortfolioHidden
+                        );
+                      }}
+                      className={`w-full h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                        privacyMode === 'none'
+                          ? 'bg-[#B88926]/12 dark:bg-[#D4A853]/15 border-[#B88926]/55 dark:border-[#D4A853]/55 text-[#8A5A00] dark:text-[#F5C542]'
+                          : 'bg-slate-100 dark:bg-[#192132] border-slate-200/80 dark:border-[#263248] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-200/80 dark:hover:bg-[#222D42]'
+                      }`}
+                    >
+                      <LockOpen className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Şifresiz kullan</span>
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={handleModalPinSubmit} className="flex items-center gap-1.5">
+                    <input
+                      ref={modalPinInputRef}
+                      id="input-modal-privacy-pin"
+                      type={modalPinStep === 'verify_old' ? 'password' : 'text'}
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      autoComplete="off"
+                      maxLength={12}
+                      value={modalPinInput}
+                      onChange={(e) => handleModalPinInputChange(e.target.value)}
+                      placeholder={modalPlaceholder}
+                      className={`flex-1 min-w-0 h-10 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#0E141F] border text-sm font-num font-semibold tracking-[0.26em] text-slate-900 dark:text-[#F1F5F9] placeholder:tracking-normal placeholder:font-sans placeholder:font-normal placeholder:text-xs focus:outline-none ${
+                        modalPinError
+                          ? 'border-[#DC2626] dark:border-[#EF4444] placeholder:text-[#DC2626] dark:placeholder:text-[#EF4444]'
+                          : 'border-slate-200 dark:border-[#263248] placeholder:text-slate-400 dark:placeholder:text-[#64748B] focus:border-[#B88926] dark:focus:border-[#D4A853]'
+                      }`}
+                    />
+                    <button
+                      type="submit"
+                      aria-label="Onayla"
+                      className="w-10 h-10 inline-flex items-center justify-center rounded-xl bg-[#0D9466] hover:bg-[#0B7F57] text-white shrink-0 cursor-pointer"
+                    >
+                      <Check className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalPinStep('closed');
+                        setModalPinInput('');
+                        setModalPinError('');
+                      }}
+                      aria-label="Vazgeç"
+                      className="w-9 h-10 inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white shrink-0 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </form>
+                )}
+              </div>
+
+              {/* BOTTOM: Add New Person Form + Lucide Icon Selector (unchanged) */}
               <form onSubmit={handleAddSubmit} className="space-y-2.5">
                 <label
                   htmlFor="input-new-person-name"
@@ -940,123 +1115,6 @@ export const PersonSwitcherBar: React.FC<PersonSwitcherBarProps> = ({
                     );
                   })}
                 </div>
-              </div>
-
-              {/* Privacy Action Buttons inside Kişi Portföyleri Modal */}
-              <div className="pt-3 border-t border-slate-200/80 dark:border-[#1E293D]">
-                {modalPinMode === 'closed' ? (
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setModalPinInput('');
-                        setModalPinError('');
-                        setModalPinMode(privacyMode === 'pin' ? 'change' : 'create');
-                      }}
-                      className={`w-full h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                        privacyMode === 'pin'
-                          ? 'bg-[#B88926]/12 dark:bg-[#D4A853]/15 border-[#B88926]/50 dark:border-[#D4A853]/50 text-[#8A5A00] dark:text-[#F5C542]'
-                          : 'bg-[#B88926]/12 dark:bg-[#D4A853]/15 border-[#B88926]/45 dark:border-[#D4A853]/45 text-[#8A5A00] dark:text-[#F5C542] hover:bg-[#B88926]/20 dark:hover:bg-[#D4A853]/25'
-                      }`}
-                    >
-                      <KeyRound className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">
-                        {privacyMode === 'pin' ? 'Şifre değiştir' : 'Şifre oluştur'}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await onSetPrivacyPasswordless(false);
-                      }}
-                      className={`w-full h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                        privacyMode === 'none'
-                          ? 'bg-[#B88926]/12 dark:bg-[#D4A853]/15 border-[#B88926]/50 dark:border-[#D4A853]/50 text-[#8A5A00] dark:text-[#F5C542]'
-                          : 'bg-slate-100 dark:bg-[#192132] border-slate-200/80 dark:border-[#263248] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-200/80 dark:hover:bg-[#222D42]'
-                      }`}
-                    >
-                      <LockOpen className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">Şifresiz kullan</span>
-                    </button>
-                  </div>
-                ) : (
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      const clean = modalPinInput.replace(/\D/g, '');
-                      if (clean.length !== 6) {
-                        setModalPinError('6 haneli şifre gir');
-                        return;
-                      }
-                      const shouldHide = modalPinMode === 'create';
-                      await onSetPrivacyPin(clean, shouldHide);
-                      setModalPinInput('');
-                      setModalPinError('');
-                      setModalPinMode('closed');
-                      if (shouldHide) {
-                        setManagerOpen(false);
-                      }
-                    }}
-                    className="space-y-1.5"
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        pattern="[0-9]*"
-                        autoComplete="off"
-                        autoFocus
-                        maxLength={12}
-                        value={modalPinInput}
-                        onChange={(e) => {
-                          const digitsOnly = e.target.value.replace(/\D/g, '');
-                          if (digitsOnly.length > 6) {
-                            setModalPinInput(digitsOnly.slice(0, 6));
-                            setModalPinError('6 haneli şifre gir');
-                            return;
-                          }
-                          setModalPinInput(digitsOnly);
-                          if (modalPinError) setModalPinError('');
-                        }}
-                        placeholder={
-                          modalPinMode === 'create'
-                            ? '6 haneli şifre oluştur'
-                            : 'Yeni 6 haneli şifre'
-                        }
-                        className={`flex-1 min-w-0 h-10 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#0E141F] border text-sm font-num font-semibold tracking-[0.26em] text-slate-900 dark:text-[#F1F5F9] placeholder:tracking-normal placeholder:font-sans placeholder:font-normal placeholder:text-xs focus:outline-none ${
-                          modalPinError
-                            ? 'border-[#DC2626] dark:border-[#EF4444] placeholder:text-[#DC2626] dark:placeholder:text-[#EF4444]'
-                            : 'border-slate-200 dark:border-[#263248] placeholder:text-slate-400 dark:placeholder:text-[#64748B] focus:border-[#B88926] dark:focus:border-[#D4A853]'
-                        }`}
-                      />
-                      <button
-                        type="submit"
-                        aria-label="Şifreyi kaydet"
-                        className="w-10 h-10 inline-flex items-center justify-center rounded-xl bg-[#0D9466] hover:bg-[#0B7F57] text-white shrink-0 cursor-pointer"
-                      >
-                        <Check className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setModalPinMode('closed');
-                          setModalPinInput('');
-                          setModalPinError('');
-                        }}
-                        aria-label="Vazgeç"
-                        className="w-9 h-10 inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white shrink-0 cursor-pointer"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                    {modalPinError && (
-                      <div className="text-[11px] font-medium text-[#DC2626] dark:text-[#EF4444]">
-                        {modalPinError}
-                      </div>
-                    )}
-                  </form>
-                )}
               </div>
             </div>
           </div>

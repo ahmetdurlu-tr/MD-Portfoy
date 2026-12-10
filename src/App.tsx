@@ -16,7 +16,7 @@ import { BaseUnitSelector } from './components/BaseUnitSelector';
 import { HalfDonutChart } from './components/HalfDonutChart';
 import { LotDetailModal } from './components/LotDetailModal';
 import { MarketPricesView } from './components/MarketPricesView';
-import { Mini2048Card } from './components/Mini2048Card';
+import { Mini2048Card, load2048BestScore } from './components/Mini2048Card';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ALL_PEOPLE_ID, PersonSwitcherBar } from './components/PersonSwitcherBar';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -190,18 +190,8 @@ export default function App() {
     }
     return DEFAULT_PERSON_ID;
   });
-  const [isPortfolioHidden, setIsPortfolioHidden] = useState<boolean>(() => {
-    try {
-      const savedMode = window.localStorage.getItem('md_portfoy_privacy_mode');
-      if (savedMode === 'pin') return true;
-      if (savedMode === 'none') {
-        return window.localStorage.getItem('md_portfoy_privacy_hidden') === '1';
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return false;
-  });
+  const [isPortfolioHidden, setIsPortfolioHidden] = useState<boolean>(true);
+  const [best2048Score, setBest2048Score] = useState<number>(() => load2048BestScore());
   const [loadingMarketStocks, setLoadingMarketStocks] = useState(false);
   const inFlightStockSymbolsRef = useRef<Set<string>>(new Set());
   const isBrowserOnline = useOnlineStatus();
@@ -348,19 +338,7 @@ export default function App() {
         setLots(storedLots);
         setSettings(hydratedSettings);
         setMarket(cachedMarket);
-
-        if (resolvedPrivacyMode === 'pin') {
-          setIsPortfolioHidden(true);
-        } else if (resolvedPrivacyMode === 'none') {
-          try {
-            setIsPortfolioHidden(window.localStorage.getItem('md_portfoy_privacy_hidden') === '1');
-          } catch {
-            setIsPortfolioHidden(false);
-          }
-        } else {
-          setIsPortfolioHidden(false);
-        }
-
+        setIsPortfolioHidden(true);
         setDbReady(true);
 
         // Silent background market & CPI refresh (no spinner, no toast, no page reload)
@@ -1905,6 +1883,7 @@ export default function App() {
               privacyMode={privacyMode}
               privacyPin={settings.portfolioPrivacyPin}
               isPortfolioHidden={isPortfolioHidden}
+              best2048Score={best2048Score}
               onSelectPerson={(pid) => {
                 setSelectedPersonId(pid);
                 setSelectedDetailAssetId(null);
@@ -1919,7 +1898,7 @@ export default function App() {
             />
 
             {isPortfolioHidden ? (
-              <Mini2048Card />
+              <Mini2048Card onBestScoreChange={setBest2048Score} />
             ) : (
               <>
             {/* TOP PANEL: Varlık Cinsi Selector + Half-Donut Chart + Collapsible Summary */}

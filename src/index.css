@@ -80,6 +80,28 @@
   background: rgba(132, 148, 171, 0.45);
 }
 
+.person-tabs-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(184, 137, 38, 0.45) transparent;
+}
+
+.person-tabs-scroll::-webkit-scrollbar {
+  height: 4px;
+}
+
+.person-tabs-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.person-tabs-scroll::-webkit-scrollbar-thumb {
+  background: rgba(184, 137, 38, 0.42);
+  border-radius: 9999px;
+}
+
+.dark .person-tabs-scroll::-webkit-scrollbar-thumb {
+  background: rgba(212, 168, 83, 0.45);
+}
+
 @keyframes led-fast-blink {
   0%, 100% {
     opacity: 1;
