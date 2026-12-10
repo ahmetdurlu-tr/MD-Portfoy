@@ -4,7 +4,7 @@ import {
   Check,
   ChevronDown,
   Database,
-  Download,
+  FolderDown,
   GripVertical,
   Moon,
   RefreshCw,
@@ -13,6 +13,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { BackupSaveResult, pickBackupFileWithDialog } from '../services/backupFile';
 import { usePointerReorder } from '../hooks/usePointerReorder';
 import { StorageDiagnosticsReport } from '../db/legacyMigration';
 import {
@@ -45,8 +46,11 @@ interface SettingsModalProps {
   inflationSource?: string;
   initialOpenTab?: SettingsTabId | null;
   onUpdateSettings: (next: AppSettings) => void;
-  onExportJson: (includeLegacySources?: boolean) => Promise<void>;
-  onImportJson: (file: File) => Promise<{ assetsCount: number; lotsCount: number }>;
+  onExportJson: (
+    includeLegacySources?: boolean,
+    mode?: 'download' | 'saveAs',
+  ) => Promise<BackupSaveResult>;
+  onImportJson: (fileOrText: File | string) => Promise<{ assetsCount: number; lotsCount: number }>;
   onScanStorageDiagnostics: () => Promise<StorageDiagnosticsReport>;
   onRecoverLegacyStorage: () => Promise<{
     migratedAssetsCount: number;
@@ -111,9 +115,9 @@ const SETTING_HELP: Record<HelpTopicId, HelpContent> = {
   backup: {
     title: 'IndexedDB JSON Yedekleme',
     paragraphs: [
-      'Tüm varlıklarınız, parçalı alım kayıtlarınız, piyasa fiyat önbelleği ve ayarlarınız hiçbir sunucuya gönderilmeden yalnızca kendi cihazınızda (tarayıcı IndexedDB veritabanında) saklanır.',
-      '"JSON Yedek İndir" ile tüm verilerinizi tek bir yedek dosyası olarak telefonunuza veya bilgisayarınıza kaydedebilirsiniz.',
-      'Yeni bir cihaza geçtiğinizde ya da tarayıcı verilerini temizlediğinizde "JSON Yedekten Geri Yükle" ile kaydınızı eksiksiz olarak geri getirebilirsiniz.',
+      'Tüm varlıklarınız, parçalı alım kayıtlarınız, piyasa fiyat önbelleği ve ayarlarınız hiçbir sunucuya gönderilmeden yalnızca kendi cihazınızda saklanır.',
+      '"Yedek Kaydet" ile klasör ve dosya adı seçerek tüm verilerinizi cihazınızda istediğiniz konuma .json yedek dosyası olarak kaydedebilirsiniz.',
+      '"Yedek Geri Yükle" ile cihazınızdaki istediğiniz klasörden .json yedek dosyasını seçip tüm kayıtlarınızı eksiksiz geri getirebilirsiniz.',
     ],
   },
   diagnostics: {
@@ -288,6 +292,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onUpdateSettings({ ...settings, benchmarkType });
   };
 
+  const handleRestoreClick = async () => {
+    setStatusMessage(null);
+    const nativeOrPickerResult = await pickBackupFileWithDialog();
+    if (nativeOrPickerResult === null) {
+      fileInputRef.current?.click();
+      return;
+    }
+    if (nativeOrPickerResult.cancelled || !nativeOrPickerResult.content) {
+      return;
+    }
+    try {
+      const res = await onImportJson(nativeOrPickerResult.content);
+      const namePart = nativeOrPickerResult.fileName ? ` (${nativeOrPickerResult.fileName})` : '';
+      setStatusMessage({
+        type: 'success',
+        text: `Yedek geri yüklendi${namePart}: ${res.assetsCount} varlık ve ${res.lotsCount} parça alım.`,
+      });
+    } catch (err) {
+      setStatusMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Yedek geri yüklenemedi.',
+      });
+    }
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -296,7 +325,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const res = await onImportJson(file);
       setStatusMessage({
         type: 'success',
-        text: `Yedek geri yüklendi: ${res.assetsCount} varlık ve ${res.lotsCount} parça alım.`,
+        text: `Yedek geri yüklendi (${file.name}): ${res.assetsCount} varlık ve ${res.lotsCount} parça alım.`,
       });
     } catch (err) {
       setStatusMessage({
@@ -308,20 +337,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handleExport = async (includeLegacy = false) => {
+  const handleExport = async (includeLegacy = false, mode: 'download' | 'saveAs' = 'saveAs') => {
     setStatusMessage(null);
     try {
-      await onExportJson(includeLegacy);
+      const result = await onExportJson(includeLegacy, mode);
+      if (result?.cancelled) {
+        return;
+      }
+      const locationText = result?.location ? ` (${result.location})` : '';
       setStatusMessage({
         type: 'success',
-        text: includeLegacy
-          ? 'Mevcut + eski kaynakları içeren tam JSON yedek indirildi.'
-          : 'JSON yedek dosyası cihazınıza indirildi.',
+        text:
+          mode === 'saveAs'
+            ? `Yedek seçilen konuma kaydedildi${locationText}.`
+            : includeLegacy
+              ? `Mevcut + eski kaynakları içeren tam JSON yedek indirildi${locationText}.`
+              : `JSON yedek dosyası indirildi${locationText}.`,
       });
-    } catch {
+    } catch (err) {
       setStatusMessage({
         type: 'error',
-        text: 'Yedek oluşturulurken hata oluştu.',
+        text: err instanceof Error ? err.message : 'Yedek oluşturulurken hata oluştu.',
       });
     }
   };
@@ -1182,21 +1218,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 id="btn-export-json"
                 type="button"
-                onClick={() => handleExport(false)}
+                onClick={() => handleExport(false, 'saveAs')}
                 className="min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#B88926] dark:bg-[#D4A853] text-white dark:text-[#0B0F17] text-sm font-semibold hover:opacity-95 transition-opacity cursor-pointer"
               >
-                <Download className="w-4 h-4" />
-                <span>JSON Yedek İndir</span>
+                <FolderDown className="w-4 h-4 shrink-0" />
+                <span>Yedek Kaydet</span>
               </button>
 
               <button
                 id="btn-import-json"
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={handleRestoreClick}
                 className="min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#263248] bg-slate-50 dark:bg-[#192132] text-slate-800 dark:text-[#F1F5F9] text-sm font-medium hover:bg-slate-100 dark:hover:bg-[#222D42] transition-colors cursor-pointer"
               >
-                <Upload className="w-4 h-4" />
-                <span>JSON Yedekten Geri Yükle</span>
+                <Upload className="w-4 h-4 shrink-0" />
+                <span>Yedek Geri Yükle</span>
               </button>
 
               <input

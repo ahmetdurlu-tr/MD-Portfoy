@@ -129,6 +129,16 @@ export default defineConfig(({command}) => {
           }
         },
       },
+      // For Capacitor Android APK builds, omit viewport-fit=cover so Capacitor 9's
+      // built-in SystemBars plugin automatically pads status bar, nav bar, and keyboard.
+      {
+        name: 'capacitor-native-insets-viewport',
+        apply: 'build',
+        transformIndexHtml(html: string): string {
+          if (!isCapacitorBuild) return html;
+          return html.replace(/,\s*viewport-fit=cover/g, '');
+        },
+      },
       // Prevents Vite's dev client (/@vite/client) from falling back to ws(s)://localhost:3000
       // on remote HTTPS origins (which triggers Chrome's "Access other apps and services on this device"
       // Local Network Access prompt). Production builds never include /@vite/client.

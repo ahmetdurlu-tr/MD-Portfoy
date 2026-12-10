@@ -75,6 +75,11 @@ import {
   syncBenchmarkStockHistory,
   syncHistoricalMetalBenchmarks,
 } from './services/marketData';
+import {
+  BackupSaveResult,
+  downloadBackupFile,
+  saveBackupFileAs,
+} from './services/backupFile';
 import { calculatePortfolioMetrics, isMetalBaseUnit } from './services/valuation';
 import {
   AppSettings,
@@ -1541,26 +1546,28 @@ export default function App() {
     [assets, showToast]
   );
 
-  const handleExportJson = useCallback(async (includeLegacySources = false) => {
-    const payload = await exportPortfolioBackup(includeLegacySources);
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = includeLegacySources
-      ? `varliklarim-tam-yedek-${getTodayISO()}.json`
-      : `varliklarim-yedek-${getTodayISO()}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  }, []);
+  const handleExportJson = useCallback(
+    async (
+      includeLegacySources = false,
+      mode: 'download' | 'saveAs' = 'download'
+    ): Promise<BackupSaveResult> => {
+      const payload = await exportPortfolioBackup(includeLegacySources);
+      const jsonText = JSON.stringify(payload, null, 2);
+      const fileName = includeLegacySources
+        ? `varliklarim-tam-yedek-${getTodayISO()}.json`
+        : `varliklarim-yedek-${getTodayISO()}.json`;
+
+      if (mode === 'saveAs') {
+        return saveBackupFileAs(fileName, jsonText);
+      }
+      return downloadBackupFile(fileName, jsonText);
+    },
+    []
+  );
 
   const handleImportJson = useCallback(
-    async (file: File) => {
-      const text = await file.text();
+    async (fileOrText: File | string) => {
+      const text = typeof fileOrText === 'string' ? fileOrText : await fileOrText.text();
       const parsed = JSON.parse(text);
       const result = await importPortfolioBackup(parsed);
 
