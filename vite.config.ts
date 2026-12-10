@@ -127,6 +127,35 @@ export default defineConfig(({command}) => {
           }
         },
       },
+      // Prevents Vite's dev client (/@vite/client) from falling back to ws(s)://localhost:3000
+      // on remote HTTPS origins (which triggers Chrome's "Access other apps and services on this device"
+      // Local Network Access prompt). Production builds never include /@vite/client.
+      {
+        name: 'prevent-hmr-loopback-fallback',
+        apply: 'serve',
+        enforce: 'post',
+        transform(code, id) {
+          if (!id.replace(/\\/g, '/').endsWith('vite/dist/client/client.mjs')) {
+            return null;
+          }
+          let transformed = code.replace(
+            'if (!hmrPort) {',
+            'if (!hmrPort && (importMetaUrl.hostname === "localhost" || importMetaUrl.hostname === "127.0.0.1" || importMetaUrl.hostname === "[::1]")) {',
+          );
+          if (process.env.DISABLE_HMR === 'true') {
+            transformed = transformed
+              .replace(
+                /transport\.connect\(createHMRHandler\(handleMessage\)\);?/g,
+                '/* HMR disabled: WebSocket connection skipped */',
+              )
+              .replace(
+                /const directSocketHost\s*=\s*[^;]+;/g,
+                'const directSocketHost = "";',
+              );
+          }
+          return transformed === code ? null : {code: transformed, map: null};
+        },
+      },
     ],
     resolve: {
       alias: {
